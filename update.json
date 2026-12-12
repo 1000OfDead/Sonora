@@ -12,7 +12,7 @@
     "Без лимитов и VPN: Проверка версий идёт через прямой CDN-манифест update.json в GitHub Releases (1000OfDead/Sonora) с резервным каналом raw/API — работает в РФ без VPN и не упирается в лимиты мобильных сетей."
   ],
   "sizeBytes": 5665317,
-  "sha256": "9d80eb726dd8c95780ebf679effbaf0293ad26ad88c5465feb9b77a3bb969c8c",
+  "sha256": "8af058ba525e8faa7864c31249f7f9898740d6d81a02836efe404f411114060a",
   "apkUrl": "https://github.com/1000OfDead/Sonora/releases/download/v1.9.22/Sonora-v1.9.22.apk",
-  "publishedAt": "2026-12-12T11:20:00Z"
+  "publishedAt": "2026-12-12T11:20:56Z"
 }
