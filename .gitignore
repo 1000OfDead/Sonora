@@ -1,0 +1,23 @@
+# Keystores & signing artifacts (never commit private signing keys)
+*.jks
+*.keystore
+*.idsig
+
+# Compiled binaries & build outputs
+*.apk
+build/
+dist/
+out/
+.cache/
+
+# Dependencies & runtime caches
+node_modules/
+__pycache__/
+*.pyc
+
+# Local credentials & OS files
+.git-credentials
+.env
+.env.*
+.DS_Store
+Thumbs.db

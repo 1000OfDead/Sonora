@@ -23,6 +23,30 @@
 
 ---
 
+## 🛠️ Открытый исходный код и самостоятельная сборка
+
+Весь исходный код **Sonora** открыт в этом репозитории под лицензией **GNU GPL v3.0**:
+
+- `android/` — нативное Android-приложение (`Java`, `API 26–34`):
+  - `android/AndroidManifest.xml` — манифест приложения, разрешения, сервисы и `<activity-alias>` переключаемых иконок;
+  - `android/java/com/sonora/player/` — нативное ядро (`MainActivity`, `MusicService`, `OnlineAudioManager`, `MediaScanner`, `SonoraWidgetProvider`, `VideoAudioExtractor`, `AppUpdateManager`, `UpdateFileProvider`, `TrackItem`);
+  - `android/res/` — ресурсы Android, векторные иконки уведомлений, адаптивные иконки рабочего стола и макеты виджетов (`3×1`, `4×1`, `4×2`);
+  - `android/assets/www/` — интерфейс плеера, звуковой и визуальный движок, темы, локализация (`RU` / `EN`) и журнал версий (`index.html`, `css/styles.css`, `js/app.js`, `js/audio.js`, `js/themes.js`, `js/i18n.js`, `js/changelog.js`).
+- `build-apk.sh` — автономный скрипт сборки APK (`aapt2` → `javac` → `d8` → `zipalign` → `apksigner` `v2 + v3`) без тяжёлой зависимости от Gradle.
+- `preview-server.js` — локальный Node.js-сервер для предпросмотра и отладки веб-интерфейса в браузере (`node preview-server.js` → `http://localhost:3000`).
+- `scripts/` — вспомогательные Python-скрипты генерации графических ресурсов.
+
+### Сборка APK из исходников (Linux / WSL)
+```bash
+git clone https://github.com/1000OfDead/Sonora.git
+cd Sonora
+chmod +x build-apk.sh
+./build-apk.sh
+```
+> При первом запуске скрипт автоматически скачает официальные `Android SDK Build-Tools 34`, сгенерирует локальный dev-ключ подписи (`sonora-dev.jks`, не попадает в git) и соберёт готовый подписанный APK в `dist/`.
+
+---
+
 <details>
 <summary><b>⚖️ Правовая информация и отказ от ответственности (Legal Disclaimer) — нажмите, чтобы развернуть</b></summary>
 

@@ -1,0 +1,2248 @@
+package com.sonora.player;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.ServiceInfo;
+import android.content.res.AssetFileDescriptor;
+import android.database.ContentObserver;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.media.AudioAttributes;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.media.MediaMetadata;
+import android.media.MediaPlayer;
+import android.media.PlaybackParams;
+import android.media.audiofx.BassBoost;
+import android.media.audiofx.Equalizer;
+import android.media.audiofx.LoudnessEnhancer;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.net.Uri;
+import android.os.Binder;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.util.Base64;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+
+public class MusicService extends Service {
+
+    private static volatile MusicService activeInstance = null;
+
+    public static MusicService getActiveInstance() {
+        return activeInstance;
+    }
+
+    public static final String ACTION_TOGGLE = "com.sonora.player.ACTION_TOGGLE";
+    public static final String ACTION_NEXT = "com.sonora.player.ACTION_NEXT";
+    public static final String ACTION_PREV = "com.sonora.player.ACTION_PREV";
+    public static final String ACTION_NOTIF_FAV = "com.sonora.player.ACTION_NOTIF_FAV";
+    public static final String ACTION_NOTIF_SHUFFLE = "com.sonora.player.ACTION_NOTIF_SHUFFLE";
+    public static final String ACTION_NOTIF_REPEAT = "com.sonora.player.ACTION_NOTIF_REPEAT";
+    public static final String ACTION_EXIT_APP = "com.sonora.player.ACTION_EXIT_APP";
+
+    private static final String CHANNEL_ID = "sonora_playback_channel";
+    private static final int NOTIF_ID = 2026;
+
+    public interface StateListener {
+        void onServiceEvent(String eventType);
+    }
+
+    public class LocalBinder extends Binder {
+        public MusicService getService() {
+            return MusicService.this;
+        }
+    }
+
+    private final IBinder binder = new LocalBinder();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    private MediaPlayer mediaPlayer;
+    private Equalizer equalizer;
+    private BassBoost bassBoost;
+    private LoudnessEnhancer loudnessEnhancer;
+    private MediaSession mediaSession;
+    private AudioManager audioManager;
+    private AudioFocusRequest focusRequest;
+
+    private final List<TrackItem> queue = new ArrayList<>();
+    private int currentIndex = -1;
+    private boolean isPrepared = false;
+    private String repeatMode = "all";
+    private boolean isQueueShuffled = false;
+    private final List<String> preShuffleQueueIds = new ArrayList<>();
+    private long lastWidgetProgressPushElapsedMs = 0L;
+    private long lastWidgetDisplayedSec = -1L;
+    private int lastWidgetPermille = -1;
+    private long pendingColdResumePosMs = 0L;
+    private long lastKnownPositionMs = 0L;
+    private volatile long pendingSeekTargetMs = -1L;
+    private volatile long pendingSeekUntilElapsedMs = 0L;
+    private String activeSeekableSourceUri = "";
+    private boolean restartOnPrevThreshold = true;
+    private float playbackSpeed = 1.0f;
+    private float volume = 1.0f;
+    private int volumeBoostPercent = 0; // 0 .. 100 (+boost)
+    private int skipStepMs = 15000;
+    private int trackGapMs = 1500; // 1.5s smooth silence transition between tracks
+    private boolean isTrackGapPending = false;
+    private PowerManager.WakeLock gapWakeLock = null;
+
+    private boolean eqEnabled = false;
+    private final int[] eqBandsPercent = new int[]{0, 0, 0, 0, 0};
+    private int bassBoostPercent = 0;
+
+    private long sleepDeadlineMs = 0L;
+    private boolean stopAtTrackEnd = false;
+    private long abStartMs = -1L;
+    private long abEndMs = -1L;
+
+    private StateListener listener;
+    private boolean isForegroundStarted = false;
+    private boolean resumeOnFocusGain = false;
+    private boolean noisyReceiverRegistered = false;
+
+    // Background-safe listening stats (works even when screen is off)
+    private static final String STATS_PREFS = "sonora_native_stats";
+    private final Map<String, Long> pendingListenMs = new HashMap<>();
+    private final Map<String, Integer> pendingPlayCounts = new HashMap<>();
+    private String activeStatTrackId = "";
+    private long lastStatTickElapsedMs = 0L;
+    private boolean currentLoadCounted = false;
+    private int statPersistTickCounter = 0;
+
+    // Auto-pause when system media volume (STREAM_MUSIC) is lowered down to 0,
+    // and auto-resume when system media volume returns to >= 1.
+    // (Does NOT trigger on the built-in in-app slider, which uses mediaPlayer.setVolume())
+    private static final String ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION";
+    private static final String ACTION_STREAM_MUTE_CHANGED = "android.media.STREAM_MUTE_CHANGED_ACTION";
+    private static final String EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE";
+    private int lastMusicStreamVolume = -1;
+    private boolean pausedByZeroVolume = false;
+    private boolean volumeWatchersRegistered = false;
+
+    private final AudioDeviceCallback audioDeviceCallback = new AudioDeviceCallback() {
+        @Override
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+            if (removedDevices != null && removedDevices.length > 0) {
+                synchronized (MusicService.this) {
+                    // Prevent auto-resume on speaker if headphones/Bluetooth disconnected while paused at 0
+                    pausedByZeroVolume = false;
+                }
+            }
+        }
+    };
+
+    private final BroadcastReceiver systemVolumeReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            String action = intent.getAction();
+            if (ACTION_VOLUME_CHANGED.equals(action) || ACTION_STREAM_MUTE_CHANGED.equals(action)) {
+                int streamType = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_MUSIC);
+                if (streamType == AudioManager.STREAM_MUSIC) {
+                    checkSystemVolumeZeroPause();
+                }
+            }
+        }
+    };
+
+    private final ContentObserver systemVolumeObserver = new ContentObserver(mainHandler) {
+        @Override
+        public void onChange(boolean selfChange) {
+            super.onChange(selfChange);
+            checkSystemVolumeZeroPause();
+        }
+    };
+
+    private final BroadcastReceiver noisyReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
+                pausePlayback();
+            }
+        }
+    };
+
+    private final Runnable tickRunnable = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                checkSystemVolumeZeroPause();
+                flushPlaybackStats((++statPersistTickCounter % 24) == 0, false);
+                if (sleepDeadlineMs > 0L && System.currentTimeMillis() >= sleepDeadlineMs) {
+                    sleepDeadlineMs = 0L;
+                    pausePlayback();
+                    notifyWeb("sleep_triggered");
+                }
+                if (mediaPlayer != null && isPrepared && mediaPlayer.isPlaying()) {
+                    int pos = (int) getPositionMs();
+                    if (abStartMs >= 0 && abEndMs > abStartMs + 500) {
+                        if (pos >= abEndMs) {
+                            performAccurateSeek(mediaPlayer, abStartMs);
+                            pos = (int) abStartMs;
+                        }
+                    }
+                    long dur = getDurationMs();
+                    long curSec = Math.max(0L, pos) / 1000L;
+                    int permille = dur > 0L ? (int) ((Math.max(0L, pos) * 1000L) / dur) : 0;
+                    long nowElapsed = SystemClock.elapsedRealtime();
+                    boolean secChanged = (curSec != lastWidgetDisplayedSec);
+                    boolean barMoved = (Math.abs(permille - lastWidgetPermille) >= 4
+                            && (nowElapsed - lastWidgetProgressPushElapsedMs >= 450L));
+                    if (secChanged || barMoved) {
+                        lastWidgetDisplayedSec = curSec;
+                        lastWidgetPermille = permille;
+                        lastWidgetProgressPushElapsedMs = nowElapsed;
+                        lastKnownPositionMs = Math.max(0L, pos);
+                        if (SonoraWidgetProvider.hasAnyActiveWidgets(getApplicationContext())) {
+                            SonoraWidgetProvider.updateWidgetsProgressSmooth(
+                                    getApplicationContext(),
+                                    pos,
+                                    dur
+                            );
+                        }
+                        if (secChanged) {
+                            persistWidgetPlaybackState(false);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+            mainHandler.postDelayed(this, 250);
+        }
+    };
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        activeInstance = this;
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        loadPersistedNativeStats();
+        loadWidgetModesFromPrefs();
+        restoreSavedQueueSnapshotFromPrefs();
+        createNotificationChannel();
+        initMediaSession();
+        initAudioFocus();
+        registerSystemVolumeWatchers();
+        mainHandler.postDelayed(tickRunnable, 250);
+    }
+
+    private synchronized void restoreSavedQueueSnapshotFromPrefs() {
+        if (!queue.isEmpty()) return;
+        try {
+            SharedPreferences sp = getSharedPreferences(SonoraWidgetProvider.WIDGET_PREFS, MODE_PRIVATE);
+            String rawQ = sp.getString("queueJson", "");
+            if (rawQ == null || rawQ.isEmpty()) return;
+            JSONArray arr = new JSONArray(rawQ);
+            List<TrackItem> restored = new ArrayList<>();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null) restored.add(TrackItem.fromJson(o));
+            }
+            if (!restored.isEmpty()) {
+                queue.addAll(restored);
+                String savedId = sp.getString("curId", "");
+                int matchedIdx = -1;
+                if (savedId != null && !savedId.isEmpty()) {
+                    for (int i = 0; i < queue.size(); i++) {
+                        TrackItem ti = queue.get(i);
+                        if (ti != null && savedId.equals(ti.id)) {
+                            matchedIdx = i;
+                            break;
+                        }
+                    }
+                }
+                int savedIdx = sp.getInt("queueIndex", 0);
+                currentIndex = (matchedIdx >= 0)
+                        ? matchedIdx
+                        : Math.max(0, Math.min(savedIdx, queue.size() - 1));
+                pendingColdResumePosMs = Math.max(0L, sp.getLong("curPositionMs", 0L));
+                lastKnownPositionMs = pendingColdResumePosMs;
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private synchronized void loadPersistedNativeStats() {
+        try {
+            SharedPreferences sp = getSharedPreferences(STATS_PREFS, MODE_PRIVATE);
+            String rawMs = sp.getString("listenMs", "");
+            if (rawMs != null && !rawMs.isEmpty()) {
+                JSONObject o = new JSONObject(rawMs);
+                Iterator<String> keys = o.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    long v = o.optLong(k, 0L);
+                    if (v > 0L) pendingListenMs.put(k, v);
+                }
+            }
+            String rawCnt = sp.getString("playCounts", "");
+            if (rawCnt != null && !rawCnt.isEmpty()) {
+                JSONObject o = new JSONObject(rawCnt);
+                Iterator<String> keys = o.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    int v = o.optInt(k, 0);
+                    if (v > 0) pendingPlayCounts.put(k, v);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private synchronized void savePersistedNativeStats(boolean syncCommit) {
+        try {
+            SharedPreferences sp = getSharedPreferences(STATS_PREFS, MODE_PRIVATE);
+            JSONObject msObj = new JSONObject();
+            for (Map.Entry<String, Long> e : pendingListenMs.entrySet()) {
+                if (e.getValue() != null && e.getValue() > 0L) {
+                    msObj.put(e.getKey(), e.getValue());
+                }
+            }
+            JSONObject cntObj = new JSONObject();
+            for (Map.Entry<String, Integer> e : pendingPlayCounts.entrySet()) {
+                if (e.getValue() != null && e.getValue() > 0) {
+                    cntObj.put(e.getKey(), e.getValue());
+                }
+            }
+            SharedPreferences.Editor ed = sp.edit()
+                    .putString("listenMs", msObj.toString())
+                    .putString("playCounts", cntObj.toString());
+            if (syncCommit) {
+                ed.commit();
+            } else {
+                ed.apply();
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private synchronized boolean isMediaActuallyPlaying() {
+        try {
+            return mediaPlayer != null && isPrepared && mediaPlayer.isPlaying();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private synchronized void flushPlaybackStats(boolean persistToDisk, boolean syncCommit) {
+        long now = SystemClock.elapsedRealtime();
+        boolean playingNow = isMediaActuallyPlaying();
+        String curId = (currentIndex >= 0 && currentIndex < queue.size())
+                ? queue.get(currentIndex).id : "";
+
+        if (lastStatTickElapsedMs > 0L && !activeStatTrackId.isEmpty()) {
+            long delta = now - lastStatTickElapsedMs;
+            if (delta > 0L && delta <= 10_000L) {
+                long prev = pendingListenMs.containsKey(activeStatTrackId)
+                        ? pendingListenMs.get(activeStatTrackId) : 0L;
+                pendingListenMs.put(activeStatTrackId, prev + delta);
+            }
+        }
+
+        if (playingNow && curId != null && !curId.isEmpty()) {
+            activeStatTrackId = curId;
+            lastStatTickElapsedMs = now;
+            if (!currentLoadCounted) {
+                currentLoadCounted = true;
+                int prevCnt = pendingPlayCounts.containsKey(curId)
+                        ? pendingPlayCounts.get(curId) : 0;
+                pendingPlayCounts.put(curId, prevCnt + 1);
+                persistToDisk = true;
+            }
+        } else {
+            lastStatTickElapsedMs = 0L;
+            activeStatTrackId = "";
+        }
+
+        if (persistToDisk) {
+            savePersistedNativeStats(syncCommit);
+        }
+    }
+
+    public synchronized JSONObject drainPlaybackStatsJson() {
+        flushPlaybackStats(false, false);
+        JSONObject root = new JSONObject();
+        try {
+            JSONObject msObj = new JSONObject();
+            for (Map.Entry<String, Long> e : pendingListenMs.entrySet()) {
+                if (e.getValue() != null && e.getValue() > 0L) {
+                    msObj.put(e.getKey(), e.getValue());
+                }
+            }
+            JSONObject cntObj = new JSONObject();
+            for (Map.Entry<String, Integer> e : pendingPlayCounts.entrySet()) {
+                if (e.getValue() != null && e.getValue() > 0) {
+                    cntObj.put(e.getKey(), e.getValue());
+                }
+            }
+            root.put("listenMs", msObj);
+            root.put("playCounts", cntObj);
+            pendingListenMs.clear();
+            pendingPlayCounts.clear();
+            getSharedPreferences(STATS_PREFS, MODE_PRIVATE).edit().clear().apply();
+        } catch (Exception ignored) {}
+        return root;
+    }
+
+    public void setListener(StateListener l) {
+        this.listener = l;
+    }
+
+    private void notifyWeb(String event) {
+        if (listener != null) {
+            listener.onServiceEvent(event);
+        }
+    }
+
+    private void createNotificationChannel() {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        NotificationChannel ch = new NotificationChannel(
+                CHANNEL_ID,
+                "Воспроизведение музыки",
+                NotificationManager.IMPORTANCE_LOW
+        );
+        ch.setDescription("Управление офлайн-плеером Sonora в шторке уведомлений");
+        ch.setShowBadge(false);
+        nm.createNotificationChannel(ch);
+    }
+
+    private void initMediaSession() {
+        mediaSession = new MediaSession(this, "SonoraMediaSession");
+        mediaSession.setCallback(new MediaSession.Callback() {
+            @Override
+            public void onPlay() {
+                resumePlayback();
+            }
+
+            @Override
+            public void onPause() {
+                pausePlayback();
+            }
+
+            @Override
+            public void onSkipToNext() {
+                skipToNext(true);
+            }
+
+            @Override
+            public void onSkipToPrevious() {
+                skipToPrev();
+            }
+
+            @Override
+            public void onSeekTo(long pos) {
+                seekToMs(pos);
+            }
+
+            @Override
+            public void onFastForward() {
+                skipByMs(skipStepMs);
+            }
+
+            @Override
+            public void onRewind() {
+                skipByMs(-skipStepMs);
+            }
+
+            @Override
+            public void onStop() {
+                shutdownAndExitApp();
+            }
+
+            @Override
+            public void onCustomAction(String action, Bundle extras) {
+                if (ACTION_EXIT_APP.equals(action)) {
+                    shutdownAndExitApp();
+                } else if (ACTION_NOTIF_FAV.equals(action)) {
+                    SonoraWidgetProvider.toggleFavoriteFromWidget(getApplicationContext());
+                } else if (ACTION_NOTIF_SHUFFLE.equals(action)) {
+                    toggleWidgetShuffle();
+                    SonoraWidgetProvider.updateAllWidgets(getApplicationContext());
+                } else if (ACTION_NOTIF_REPEAT.equals(action)) {
+                    cycleRepeatFromShade();
+                }
+            }
+        });
+        mediaSession.setActive(true);
+    }
+
+    private void initAudioFocus() {
+        AudioAttributes attrs = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build();
+        focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(attrs)
+                .setAcceptsDelayedFocusGain(true)
+                .setOnAudioFocusChangeListener(focusChange -> {
+                    switch (focusChange) {
+                        case AudioManager.AUDIOFOCUS_LOSS:
+                            resumeOnFocusGain = false;
+                            pausePlayback();
+                            break;
+                        case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
+                            if (isPlaying()) {
+                                resumeOnFocusGain = true;
+                                pausePlayback();
+                            }
+                            break;
+                        case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
+                            if (mediaPlayer != null && isPrepared) {
+                                float duckVol = volume * 0.25f;
+                                mediaPlayer.setVolume(duckVol, duckVol);
+                            }
+                            break;
+                        case AudioManager.AUDIOFOCUS_GAIN:
+                            if (mediaPlayer != null && isPrepared) {
+                                mediaPlayer.setVolume(volume, volume);
+                            }
+                            if (resumeOnFocusGain) {
+                                resumeOnFocusGain = false;
+                                resumePlayback();
+                            }
+                            break;
+                    }
+                })
+                .build();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && intent.getAction() != null) {
+            String act = intent.getAction();
+            if (act.startsWith("com.sonora.player.WIDGET_")) {
+                handleWidgetCommandFromStart(act);
+                return START_STICKY;
+            }
+            switch (act) {
+                case ACTION_TOGGLE:
+                    togglePlayback();
+                    break;
+                case ACTION_NEXT:
+                    skipToNext(true);
+                    break;
+                case ACTION_PREV:
+                    skipToPrev();
+                    break;
+                case ACTION_NOTIF_FAV:
+                    SonoraWidgetProvider.toggleFavoriteFromWidget(getApplicationContext());
+                    break;
+                case ACTION_NOTIF_SHUFFLE:
+                    toggleWidgetShuffle();
+                    SonoraWidgetProvider.updateAllWidgets(getApplicationContext());
+                    break;
+                case ACTION_NOTIF_REPEAT:
+                    cycleRepeatFromShade();
+                    break;
+                case ACTION_EXIT_APP:
+                    shutdownAndExitApp();
+                    return START_NOT_STICKY;
+            }
+        }
+        return START_STICKY;
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return binder;
+    }
+
+    private final Runnable gapStartRunnable = new Runnable() {
+        @Override
+        public void run() {
+            synchronized (MusicService.this) {
+                if (!isTrackGapPending) return;
+                isTrackGapPending = false;
+                releaseGapWakeLock();
+                resumePlaybackWithSoftFade();
+            }
+        }
+    };
+
+    private synchronized void acquireGapWakeLock(long timeoutMs) {
+        try {
+            if (gapWakeLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    gapWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Sonora:TrackGapLock");
+                    gapWakeLock.setReferenceCounted(false);
+                }
+            }
+            if (gapWakeLock != null) {
+                gapWakeLock.acquire(timeoutMs);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private synchronized void releaseGapWakeLock() {
+        try {
+            if (gapWakeLock != null && gapWakeLock.isHeld()) {
+                gapWakeLock.release();
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private synchronized void cancelTrackGap() {
+        isTrackGapPending = false;
+        mainHandler.removeCallbacks(gapStartRunnable);
+        releaseGapWakeLock();
+    }
+
+    private synchronized void resumePlaybackWithSoftFade() {
+        if (mediaPlayer == null) {
+            if (currentIndex >= 0 && currentIndex < queue.size()) {
+                loadCurrentTrack(true);
+            }
+            return;
+        }
+        if (isPrepared && !mediaPlayer.isPlaying()) {
+            // Soft 140ms micro-fade-in so automatic track transitions never pop or startle
+            final float targetVol = this.volume;
+            try {
+                mediaPlayer.setVolume(targetVol * 0.18f, targetVol * 0.18f);
+            } catch (Exception ignored) {}
+            requestFocusAndStart();
+            mainHandler.postDelayed(() -> {
+                synchronized (MusicService.this) {
+                    if (mediaPlayer != null && isPrepared) {
+                        float v = MusicService.this.volume * 0.58f;
+                        try { mediaPlayer.setVolume(v, v); } catch (Exception ignored) {}
+                    }
+                }
+            }, 65L);
+            mainHandler.postDelayed(() -> {
+                synchronized (MusicService.this) {
+                    if (mediaPlayer != null && isPrepared) {
+                        float v = MusicService.this.volume;
+                        try { mediaPlayer.setVolume(v, v); } catch (Exception ignored) {}
+                    }
+                }
+            }, 140L);
+        }
+    }
+
+    public synchronized void setQueue(List<TrackItem> newQueue, int index, boolean autoPlay) {
+        setQueue(newQueue, index, autoPlay, 0L);
+    }
+
+    public synchronized void setQueue(
+            List<TrackItem> newQueue,
+            int index,
+            boolean autoPlay,
+            long initialPosMs
+    ) {
+        pausedByZeroVolume = false;
+        cancelTrackGap();
+        queue.clear();
+        if (newQueue != null) {
+            queue.addAll(newQueue);
+        }
+        if (queue.isEmpty()) {
+            currentIndex = -1;
+            pendingColdResumePosMs = 0L;
+            lastKnownPositionMs = 0L;
+            pendingSeekTargetMs = -1L;
+            pendingSeekUntilElapsedMs = 0L;
+            releaseMediaPlayer();
+            cleanupSeekableCacheFile();
+            persistWidgetQueueSnapshot();
+            SonoraWidgetProvider.updateAllWidgets(getApplicationContext());
+            return;
+        }
+        currentIndex = Math.max(0, Math.min(index, queue.size() - 1));
+        pendingColdResumePosMs = Math.max(0L, initialPosMs);
+        lastKnownPositionMs = pendingColdResumePosMs;
+        loadCurrentTrack(autoPlay);
+        persistWidgetQueueSnapshot();
+    }
+
+    public synchronized void playIndex(int index) {
+        pausedByZeroVolume = false;
+        cancelTrackGap();
+        if (index < 0 || index >= queue.size()) return;
+        pendingColdResumePosMs = 0L;
+        lastKnownPositionMs = 0L;
+        pendingSeekTargetMs = -1L;
+        pendingSeekUntilElapsedMs = 0L;
+        currentIndex = index;
+        loadCurrentTrack(true);
+    }
+
+    private void cleanupSeekableCacheFile() {
+        activeSeekableSourceUri = "";
+        try {
+            File cacheFile = new File(getCacheDir(), "sonora_seekable_active.m4a");
+            if (cacheFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                cacheFile.delete();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void performAccurateSeek(MediaPlayer mp, long targetMs) {
+        if (mp == null) return;
+        long safeTarget = Math.max(0L, targetMs);
+        pendingSeekTargetMs = safeTarget;
+        pendingSeekUntilElapsedMs = SystemClock.elapsedRealtime() + 650L;
+        lastKnownPositionMs = safeTarget;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                mp.seekTo(safeTarget, MediaPlayer.SEEK_CLOSEST);
+                return;
+            } catch (Throwable ignored) {}
+        }
+        try {
+            mp.seekTo((int) safeTarget);
+        } catch (Throwable ignored) {}
+    }
+
+    private void prepareDataSourceWithSeekRepair(MediaPlayer mp, String uriStr) throws Exception {
+        if (uriStr == null || uriStr.isEmpty()) return;
+        if (uriStr.startsWith("asset:///")) {
+            cleanupSeekableCacheFile();
+            String relPath = uriStr.substring("asset:///".length());
+            AssetFileDescriptor afd = getAssets().openFd(relPath);
+            mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+            afd.close();
+            return;
+        }
+
+        Uri parsedUri = Uri.parse(uriStr);
+        File seekCache = new File(getCacheDir(), "sonora_seekable_active.m4a");
+        if (uriStr.equals(activeSeekableSourceUri) && seekCache.exists() && seekCache.length() > 512L) {
+            try (FileInputStream fis = new FileInputStream(seekCache)) {
+                mp.setDataSource(fis.getFD());
+                return;
+            } catch (Throwable ignored) {}
+        }
+
+        boolean usedRemuxedCache = false;
+        ParcelFileDescriptor pfd = null;
+        try {
+            if ("file".equalsIgnoreCase(parsedUri.getScheme()) && parsedUri.getPath() != null) {
+                File localFile = new File(parsedUri.getPath());
+                if (localFile.exists()) {
+                    pfd = ParcelFileDescriptor.open(localFile, ParcelFileDescriptor.MODE_READ_ONLY);
+                }
+            } else if (parsedUri.getScheme() == null) {
+                File localFile = new File(uriStr);
+                if (localFile.exists()) {
+                    pfd = ParcelFileDescriptor.open(localFile, ParcelFileDescriptor.MODE_READ_ONLY);
+                }
+            } else {
+                pfd = getContentResolver().openFileDescriptor(parsedUri, "r");
+            }
+
+            if (pfd != null && OnlineAudioManager.isFragmentedMp4Descriptor(pfd.getFileDescriptor())) {
+                if (OnlineAudioManager.remuxDescriptorToSeekableM4a(pfd.getFileDescriptor(), seekCache)
+                        && seekCache.exists()
+                        && seekCache.length() > 512L) {
+                    activeSeekableSourceUri = uriStr;
+                    try (FileInputStream fis = new FileInputStream(seekCache)) {
+                        mp.setDataSource(fis.getFD());
+                        usedRemuxedCache = true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (pfd != null) {
+                try { pfd.close(); } catch (Throwable ignored) {}
+            }
+        }
+
+        if (!usedRemuxedCache) {
+            cleanupSeekableCacheFile();
+            mp.setDataSource(getApplicationContext(), parsedUri);
+        }
+    }
+
+    private synchronized void loadCurrentTrack(final boolean autoPlay) {
+        pausedByZeroVolume = false;
+        flushPlaybackStats(true, false);
+        currentLoadCounted = false;
+        lastStatTickElapsedMs = 0L;
+        activeStatTrackId = "";
+        pendingSeekTargetMs = -1L;
+        pendingSeekUntilElapsedMs = 0L;
+
+        if (currentIndex < 0 || currentIndex >= queue.size()) return;
+        final TrackItem item = queue.get(currentIndex);
+        abStartMs = -1L;
+        abEndMs = -1L;
+
+        releaseMediaPlayer();
+        isPrepared = false;
+
+        try {
+            mediaPlayer = new MediaPlayer();
+            mediaPlayer.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
+            mediaPlayer.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build());
+
+            if (item.uri != null) {
+                prepareDataSourceWithSeekRepair(mediaPlayer, item.uri);
+            }
+
+            mediaPlayer.setOnSeekCompleteListener(mp -> {
+                synchronized (MusicService.this) {
+                    long target = pendingSeekTargetMs;
+                    pendingSeekUntilElapsedMs = 0L;
+                    pendingSeekTargetMs = -1L;
+                    try {
+                        if (isPrepared && mp == mediaPlayer) {
+                            long cur = Math.max(0L, mp.getCurrentPosition());
+                            if (cur > 0L || target <= 250L) {
+                                lastKnownPositionMs = cur;
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                    updatePlaybackStateOnly();
+                }
+                notifyWeb("seek_changed");
+            });
+
+            mediaPlayer.setOnPreparedListener(mp -> {
+                isPrepared = true;
+                if (item.durationMs <= 0) {
+                    item.durationMs = mp.getDuration();
+                }
+                if (pendingColdResumePosMs > 200L) {
+                    long dur = item.durationMs > 0 ? item.durationMs : mp.getDuration();
+                    long targetSeek = pendingColdResumePosMs;
+                    if (dur > 2500L && targetSeek >= dur - 400L) {
+                        targetSeek = Math.max(0L, dur - 1200L);
+                    }
+                    pendingColdResumePosMs = 0L;
+                    performAccurateSeek(mp, targetSeek);
+                }
+                setupAudioEffects(mp.getAudioSessionId());
+                mp.setVolume(volume, volume);
+                if (autoPlay) {
+                    requestFocusAndStart();
+                } else {
+                    persistWidgetPlaybackState(false);
+                    updateSessionAndNotification();
+                    notifyWeb("track_loaded");
+                }
+            });
+
+            mediaPlayer.setOnCompletionListener(mp -> {
+                flushPlaybackStats(true, false);
+                if (stopAtTrackEnd) {
+                    stopAtTrackEnd = false;
+                    pausePlayback();
+                    seekToMs(0);
+                    notifyWeb("sleep_triggered");
+                    return;
+                }
+                if ("one".equals(repeatMode)) {
+                    currentLoadCounted = false;
+                    seekToMs(0);
+                    if (trackGapMs > 0) {
+                        isTrackGapPending = true;
+                        acquireGapWakeLock(trackGapMs + 1000L);
+                        updateSessionAndNotification();
+                        notifyWeb("state_changed");
+                        mainHandler.postDelayed(gapStartRunnable, trackGapMs);
+                    } else {
+                        resumePlayback();
+                        flushPlaybackStats(true, false);
+                    }
+                } else {
+                    skipToNext(false);
+                }
+            });
+
+            mediaPlayer.setOnErrorListener((mp, what, extra) -> {
+                isPrepared = false;
+                notifyWeb("playback_error");
+                return true;
+            });
+
+            mediaPlayer.prepareAsync();
+        } catch (Exception e) {
+            isPrepared = false;
+            notifyWeb("playback_error");
+        }
+    }
+
+    private void requestFocusAndStart() {
+        if (mediaPlayer == null || !isPrepared) return;
+        if (audioManager != null && focusRequest != null) {
+            audioManager.requestAudioFocus(focusRequest);
+        }
+        registerNoisyReceiver();
+        applyPlaybackSpeed(true);
+        if (!mediaPlayer.isPlaying()) {
+            mediaPlayer.start();
+        }
+        flushPlaybackStats(true, false);
+        startOrUpdateForeground();
+        notifyWeb("state_changed");
+    }
+
+    private void applyPlaybackSpeed(boolean forcePlay) {
+        if (mediaPlayer == null || !isPrepared) return;
+        try {
+            if (forcePlay || mediaPlayer.isPlaying() || Math.abs(playbackSpeed - 1.0f) > 0.01f) {
+                boolean wasPlaying = mediaPlayer.isPlaying();
+                PlaybackParams params = mediaPlayer.getPlaybackParams();
+                params.setSpeed(playbackSpeed);
+                mediaPlayer.setPlaybackParams(params);
+                if (!forcePlay && !wasPlaying) {
+                    mediaPlayer.pause();
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void setupAudioEffects(int sessionId) {
+        releaseAudioEffects();
+        if (sessionId <= 0) return;
+        try {
+            equalizer = new Equalizer(0, sessionId);
+            bassBoost = new BassBoost(0, sessionId);
+        } catch (Exception ignored) {}
+        try {
+            loudnessEnhancer = new LoudnessEnhancer(sessionId);
+        } catch (Exception ignored) {}
+        applyAudioEffects();
+        applyLoudnessBoost();
+    }
+
+    private void applyLoudnessBoost() {
+        try {
+            if (loudnessEnhancer != null) {
+                if (volumeBoostPercent > 0) {
+                    int gainMb = Math.min(1600, volumeBoostPercent * 14);
+                    loudnessEnhancer.setTargetGain(gainMb);
+                    loudnessEnhancer.setEnabled(true);
+                } else {
+                    loudnessEnhancer.setTargetGain(0);
+                    loudnessEnhancer.setEnabled(false);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void applyAudioEffects() {
+        try {
+            if (equalizer != null) {
+                equalizer.setEnabled(eqEnabled);
+                short bands = equalizer.getNumberOfBands();
+                short[] range = equalizer.getBandLevelRange();
+                if (range != null && range.length == 2) {
+                    int minMb = range[0];
+                    int maxMb = range[1];
+                    int count = Math.min(bands, eqBandsPercent.length);
+                    for (short b = 0; b < count; b++) {
+                        int pct = Math.max(-100, Math.min(100, eqBandsPercent[b]));
+                        short level = (pct >= 0)
+                                ? (short) ((pct / 100.0f) * maxMb)
+                                : (short) ((-pct / 100.0f) * minMb);
+                        equalizer.setBandLevel(b, level);
+                    }
+                }
+            }
+            if (bassBoost != null) {
+                boolean bbOn = eqEnabled && bassBoostPercent > 0;
+                bassBoost.setEnabled(bbOn);
+                if (bbOn && bassBoost.getStrengthSupported()) {
+                    short strength = (short) Math.max(0, Math.min(1000, bassBoostPercent * 10));
+                    bassBoost.setStrength(strength);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    public synchronized void resumePlayback() {
+        pausedByZeroVolume = false;
+        cancelTrackGap();
+        if (mediaPlayer == null) {
+            if (currentIndex >= 0 && currentIndex < queue.size()) {
+                loadCurrentTrack(true);
+            }
+            return;
+        }
+        if (isPrepared && !mediaPlayer.isPlaying()) {
+            requestFocusAndStart();
+        }
+    }
+
+    public synchronized void pausePlayback() {
+        pausedByZeroVolume = false;
+        cancelTrackGap();
+        flushPlaybackStats(true, false);
+        if (mediaPlayer != null && isPrepared) {
+            try {
+                lastKnownPositionMs = Math.max(0L, mediaPlayer.getCurrentPosition());
+                if (mediaPlayer.isPlaying()) {
+                    mediaPlayer.pause();
+                }
+            } catch (Exception ignored) {}
+        }
+        lastStatTickElapsedMs = 0L;
+        activeStatTrackId = "";
+        unregisterNoisyReceiver();
+        persistWidgetPlaybackState(true);
+        updateSessionAndNotification();
+        notifyWeb("state_changed");
+    }
+
+    public synchronized void togglePlayback() {
+        if (isPlaying()) {
+            pausePlayback();
+        } else {
+            resumePlayback();
+        }
+    }
+
+    public synchronized void skipToNext(boolean manual) {
+        cancelTrackGap();
+        if (queue.isEmpty()) return;
+        int nextIdx = -1;
+        if (currentIndex + 1 < queue.size()) {
+            nextIdx = currentIndex + 1;
+        } else if ("all".equals(repeatMode) || manual) {
+            nextIdx = 0;
+        }
+
+        if (nextIdx >= 0) {
+            pendingColdResumePosMs = 0L;
+            lastKnownPositionMs = 0L;
+            currentIndex = nextIdx;
+            if (!manual && trackGapMs > 0) {
+                // Natural track end -> load next track at 00:00 and wait trackGapMs (default 1.5s) of calm silence!
+                isTrackGapPending = true;
+                acquireGapWakeLock(trackGapMs + 1200L);
+                loadCurrentTrack(false);
+                mainHandler.postDelayed(gapStartRunnable, trackGapMs);
+            } else {
+                loadCurrentTrack(true);
+            }
+        } else {
+            pausePlayback();
+            seekToMs(0);
+            notifyWeb("queue_ended");
+        }
+    }
+
+    public synchronized void skipToPrev() {
+        cancelTrackGap();
+        if (queue.isEmpty()) return;
+        if (restartOnPrevThreshold && getPositionMs() > 3500) {
+            seekToMs(0);
+            return;
+        }
+        pendingColdResumePosMs = 0L;
+        lastKnownPositionMs = 0L;
+        if (currentIndex - 1 >= 0) {
+            currentIndex--;
+        } else {
+            currentIndex = queue.size() - 1;
+        }
+        loadCurrentTrack(true);
+    }
+
+    public synchronized void seekToMs(long ms) {
+        if (mediaPlayer != null && isPrepared) {
+            try {
+                pendingColdResumePosMs = 0L;
+                long dur = getDurationMs();
+                long target = Math.max(0L, dur > 0 ? Math.min(ms, dur) : ms);
+                performAccurateSeek(mediaPlayer, target);
+                lastWidgetDisplayedSec = -1L;
+                lastWidgetPermille = -10;
+                updatePlaybackStateOnly();
+                persistWidgetPlaybackState(false);
+                if (SonoraWidgetProvider.hasAnyActiveWidgets(getApplicationContext())) {
+                    SonoraWidgetProvider.updateWidgetsProgressSmooth(getApplicationContext(), target, dur);
+                }
+                notifyWeb("seek_changed");
+            } catch (Exception ignored) {}
+        } else if (!queue.isEmpty()) {
+            long dur = getDurationMs();
+            pendingColdResumePosMs = Math.max(0L, dur > 0 ? Math.min(ms, dur) : ms);
+            lastKnownPositionMs = pendingColdResumePosMs;
+            persistWidgetPlaybackState(false);
+            if (SonoraWidgetProvider.hasAnyActiveWidgets(getApplicationContext())) {
+                SonoraWidgetProvider.updateWidgetsProgressSmooth(getApplicationContext(), pendingColdResumePosMs, dur);
+            }
+            notifyWeb("seek_changed");
+        }
+    }
+
+    public synchronized void skipByMs(long deltaMs) {
+        seekToMs(getPositionMs() + deltaMs);
+    }
+
+    public synchronized void setRepeatMode(String mode) {
+        if ("one".equals(mode) || "all".equals(mode) || "off".equals(mode)) {
+            this.repeatMode = mode;
+            getSharedPreferences(SonoraWidgetProvider.WIDGET_PREFS, MODE_PRIVATE)
+                    .edit()
+                    .putString("repeatMode", mode)
+                    .apply();
+            SonoraWidgetProvider.updateAllWidgets(getApplicationContext());
+        }
+    }
+
+    public synchronized void setRestartOnPrev(boolean enabled) {
+        this.restartOnPrevThreshold = enabled;
+    }
+
+    public synchronized void setSkipStepSec(int sec) {
+        int clamped = Math.max(3, Math.min(120, sec));
+        this.skipStepMs = clamped * 1000;
+        getSharedPreferences(SonoraWidgetProvider.WIDGET_PREFS, MODE_PRIVATE)
+                .edit()
+                .putInt("skipStepSec", clamped)
+                .apply();
+    }
+
+    public synchronized void setTrackGapMs(int ms) {
+        this.trackGapMs = Math.max(0, Math.min(5000, ms));
+    }
+
+    public synchronized void setPlaybackSpeed(float speed) {
+        this.playbackSpeed = Math.max(0.5f, Math.min(2.0f, speed));
+        if (mediaPlayer != null && isPrepared && mediaPlayer.isPlaying()) {
+            applyPlaybackSpeed(false);
+            updatePlaybackStateOnly();
+        }
+    }
+
+    public synchronized void setVolumeLevel(float vol) {
+        this.volume = Math.max(0.0f, Math.min(1.0f, vol));
+        if (mediaPlayer != null && isPrepared) {
+            mediaPlayer.setVolume(this.volume, this.volume);
+        }
+    }
+
+    public synchronized void setExtendedVolume(float linearGain, int boostPct) {
+        this.volume = Math.max(0.0f, Math.min(1.0f, linearGain));
+        this.volumeBoostPercent = Math.max(0, Math.min(100, boostPct));
+        if (mediaPlayer != null && isPrepared) {
+            mediaPlayer.setVolume(this.volume, this.volume);
+        }
+        applyLoudnessBoost();
+    }
+
+    public synchronized void setEqualizerSettings(boolean enabled, int[] bandsPct, int bassPct) {
+        this.eqEnabled = enabled;
+        if (bandsPct != null) {
+            for (int i = 0; i < Math.min(eqBandsPercent.length, bandsPct.length); i++) {
+                eqBandsPercent[i] = bandsPct[i];
+            }
+        }
+        this.bassBoostPercent = bassPct;
+        applyAudioEffects();
+    }
+
+    public synchronized void setSleepTimer(int minutes, boolean atTrackEnd) {
+        this.stopAtTrackEnd = atTrackEnd;
+        this.sleepDeadlineMs = minutes > 0
+                ? System.currentTimeMillis() + (minutes * 60_000L)
+                : 0L;
+    }
+
+    public synchronized void setAbLoop(long startMs, long endMs) {
+        this.abStartMs = startMs;
+        this.abEndMs = endMs;
+    }
+
+    public synchronized boolean isPlaying() {
+        return isTrackGapPending || isMediaActuallyPlaying();
+    }
+
+    public synchronized long getPositionMs() {
+        try {
+            if (pendingSeekTargetMs >= 0L && SystemClock.elapsedRealtime() < pendingSeekUntilElapsedMs) {
+                return pendingSeekTargetMs;
+            }
+            if (mediaPlayer != null && isPrepared) {
+                long cur = Math.max(0L, mediaPlayer.getCurrentPosition());
+                if (cur > 0L || mediaPlayer.isPlaying()) {
+                    lastKnownPositionMs = cur;
+                    return cur;
+                }
+                if (lastKnownPositionMs > 0L) {
+                    return lastKnownPositionMs;
+                }
+                return 0L;
+            }
+            if (pendingColdResumePosMs > 0L) {
+                return pendingColdResumePosMs;
+            }
+            return Math.max(0L, lastKnownPositionMs);
+        } catch (Exception e) {
+            return Math.max(0L, lastKnownPositionMs);
+        }
+    }
+
+    public synchronized long getDurationMs() {
+        try {
+            if (mediaPlayer != null && isPrepared) {
+                int d = mediaPlayer.getDuration();
+                if (d > 0) return d;
+            }
+            if (currentIndex >= 0 && currentIndex < queue.size()) {
+                return queue.get(currentIndex).durationMs;
+            }
+        } catch (Exception ignored) {}
+        return 0L;
+    }
+
+    public synchronized String getFastTickJsonString() {
+        String tid = "";
+        int qLen = queue.size();
+        if (currentIndex >= 0 && currentIndex < qLen) {
+            TrackItem curTi = queue.get(currentIndex);
+            if (curTi != null && curTi.id != null) {
+                tid = curTi.id;
+            }
+        }
+        long remSec = 0L;
+        if (sleepDeadlineMs > 0L) {
+            remSec = Math.max(0L, (sleepDeadlineMs - System.currentTimeMillis()) / 1000L);
+        }
+        StringBuilder sb = new StringBuilder(140);
+        sb.append("{\"playing\":").append(isPlaying())
+          .append(",\"positionMs\":").append(getPositionMs())
+          .append(",\"durationMs\":").append(getDurationMs())
+          .append(",\"index\":").append(currentIndex)
+          .append(",\"qLen\":").append(qLen)
+          .append(",\"trackId\":").append(JSONObject.quote(tid))
+          .append(",\"sleepRemainingSec\":").append(remSec)
+          .append(",\"stopAtTrackEnd\":").append(stopAtTrackEnd)
+          .append(",\"abStartMs\":").append(abStartMs)
+          .append(",\"abEndMs\":").append(abEndMs)
+          .append('}');
+        return sb.toString();
+    }
+
+    public synchronized JSONObject getStateJson() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("playing", isPlaying());
+            o.put("positionMs", getPositionMs());
+            o.put("durationMs", getDurationMs());
+            o.put("index", currentIndex);
+            o.put("repeatMode", repeatMode);
+            o.put("shuffled", isQueueShuffled);
+            o.put("speed", playbackSpeed);
+            if (currentIndex >= 0 && currentIndex < queue.size()) {
+                TrackItem curTi = queue.get(currentIndex);
+                o.put("trackId", curTi.id);
+                o.put("currentTrack", curTi.toJson());
+            } else {
+                o.put("trackId", "");
+            }
+            JSONArray qIds = new JSONArray();
+            for (TrackItem ti : queue) {
+                if (ti != null && ti.id != null) qIds.put(ti.id);
+            }
+            o.put("queueIds", qIds);
+            long remSec = 0L;
+            if (sleepDeadlineMs > 0L) {
+                remSec = Math.max(0L, (sleepDeadlineMs - System.currentTimeMillis()) / 1000L);
+            }
+            o.put("sleepRemainingSec", remSec);
+            o.put("stopAtTrackEnd", stopAtTrackEnd);
+            o.put("abStartMs", abStartMs);
+            o.put("abEndMs", abEndMs);
+        } catch (Exception ignored) {}
+        return o;
+    }
+
+    public synchronized int getQueueSize() {
+        return queue.size();
+    }
+
+    public synchronized JSONArray getFullQueueJson() {
+        JSONArray arr = new JSONArray();
+        for (TrackItem ti : queue) {
+            if (ti != null) arr.put(ti.toJson());
+        }
+        return arr;
+    }
+
+    public synchronized boolean reorderQueueByIds(JSONArray idsArr, int newIndex) {
+        try {
+            if (idsArr == null || idsArr.length() == 0 || queue.isEmpty()) {
+                return false;
+            }
+            if (idsArr.length() != queue.size()) {
+                return false;
+            }
+            String activeId = (currentIndex >= 0 && currentIndex < queue.size())
+                    ? queue.get(currentIndex).id : "";
+
+            Map<String, TrackItem> byId = new HashMap<>(queue.size() * 2);
+            for (TrackItem item : queue) {
+                if (item != null && item.id != null) {
+                    byId.put(item.id, item);
+                }
+            }
+
+            List<TrackItem> reordered = new ArrayList<>(idsArr.length());
+            for (int i = 0; i < idsArr.length(); i++) {
+                String id = idsArr.optString(i, "");
+                TrackItem found = byId.get(id);
+                if (found == null) {
+                    return false;
+                }
+                reordered.add(found);
+            }
+
+            queue.clear();
+            queue.addAll(reordered);
+
+            if (!activeId.isEmpty()) {
+                int resolvedIdx = -1;
+                if (newIndex >= 0 && newIndex < queue.size()
+                        && activeId.equals(queue.get(newIndex).id)) {
+                    resolvedIdx = newIndex;
+                } else {
+                    for (int i = 0; i < queue.size(); i++) {
+                        if (activeId.equals(queue.get(i).id)) {
+                            resolvedIdx = i;
+                            break;
+                        }
+                    }
+                }
+                if (resolvedIdx >= 0) {
+                    currentIndex = resolvedIdx;
+                } else if (newIndex >= 0 && newIndex < queue.size()) {
+                    currentIndex = newIndex;
+                }
+            } else if (newIndex >= 0 && newIndex < queue.size()) {
+                currentIndex = newIndex;
+            }
+
+            persistWidgetQueueSnapshot();
+            updateSessionAndNotification();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public synchronized void syncQueueMetadata(JSONArray arr, int newIndex) {
+        try {
+            List<TrackItem> updated = new ArrayList<>();
+            for (int i = 0; i < arr.length(); i++) {
+                updated.add(TrackItem.fromJson(arr.getJSONObject(i)));
+            }
+            queue.clear();
+            queue.addAll(updated);
+            if (queue.isEmpty()) {
+                currentIndex = -1;
+                releaseMediaPlayer();
+                persistWidgetQueueSnapshot();
+                SonoraWidgetProvider.updateAllWidgets(getApplicationContext());
+                return;
+            }
+            if (newIndex >= 0 && newIndex < queue.size()) {
+                currentIndex = newIndex;
+            } else {
+                currentIndex = Math.min(currentIndex, queue.size() - 1);
+            }
+            persistWidgetQueueSnapshot();
+            updateSessionAndNotification();
+        } catch (Exception ignored) {}
+    }
+
+    public synchronized void updateTrackMetadataById(
+            String trackId,
+            String title,
+            String artist,
+            String album,
+            String artUrl
+    ) {
+        if (trackId == null || trackId.isEmpty()) return;
+        boolean touchedCurrent = false;
+        for (int i = 0; i < queue.size(); i++) {
+            TrackItem item = queue.get(i);
+            if (item != null && trackId.equals(item.id)) {
+                if (title != null && !title.isEmpty()) item.title = title;
+                if (artist != null && !artist.isEmpty()) item.artist = artist;
+                if (album != null && !album.isEmpty()) item.album = album;
+                if (artUrl != null) item.artUrl = artUrl;
+                if (i == currentIndex) touchedCurrent = true;
+            }
+        }
+        if (touchedCurrent) {
+            persistWidgetQueueSnapshot();
+            updateSessionAndNotification();
+        }
+    }
+
+    private void startOrUpdateForeground() {
+        Notification notification = buildNotification();
+        if (notification == null) return;
+        try {
+            if (!isForegroundStarted) {
+                Intent selfIntent = new Intent(this, MusicService.class);
+                startService(selfIntent);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                } else {
+                    startForeground(NOTIF_ID, notification);
+                }
+                isForegroundStarted = true;
+            } else {
+                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) nm.notify(NOTIF_ID, notification);
+            }
+        } catch (Exception ignored) {}
+        updateMediaSessionMetadata();
+        updatePlaybackStateOnly();
+        persistWidgetPlaybackState();
+        SonoraWidgetProvider.updateAllWidgets(getApplicationContext());
+    }
+
+    private void updateSessionAndNotification() {
+        updateMediaSessionMetadata();
+        updatePlaybackStateOnly();
+        if (isForegroundStarted) {
+            Notification n = buildNotification();
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && n != null) nm.notify(NOTIF_ID, n);
+        }
+        persistWidgetPlaybackState();
+        SonoraWidgetProvider.updateAllWidgets(getApplicationContext());
+    }
+
+    private void updateMediaSessionMetadata() {
+        if (mediaSession == null || currentIndex < 0 || currentIndex >= queue.size()) return;
+        TrackItem t = queue.get(currentIndex);
+        MediaMetadata.Builder mb = new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, t.title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, t.artist)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, t.album)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, getDurationMs());
+
+        Bitmap cover = loadNotificationArt(t);
+        if (cover != null) {
+            mb.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover);
+            mb.putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, cover);
+        }
+        mediaSession.setMetadata(mb.build());
+    }
+
+    private boolean isCurrentTrackFavorite() {
+        try {
+            if (currentIndex < 0 || currentIndex >= queue.size()) return false;
+            TrackItem t = queue.get(currentIndex);
+            if (t == null || t.id == null || t.id.isEmpty()) return false;
+            SharedPreferences sp = getSharedPreferences(SonoraWidgetProvider.WIDGET_PREFS, MODE_PRIVATE);
+            String raw = sp.getString("favIdsJson", "");
+            if (raw == null || raw.isEmpty()) return false;
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                if (t.id.equals(arr.optString(i, ""))) return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private synchronized void cycleRepeatFromShade() {
+        String next = "all".equals(repeatMode)
+                ? "one"
+                : ("one".equals(repeatMode) ? "off" : "all");
+        setRepeatMode(next);
+        updateSessionAndNotification();
+        notifyWeb("repeat_changed");
+    }
+
+    public synchronized void refreshNotificationOnly() {
+        updatePlaybackStateOnly();
+        if (isForegroundStarted) {
+            Notification n = buildNotification();
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && n != null) {
+                try { nm.notify(NOTIF_ID, n); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private void updatePlaybackStateOnly() {
+        if (mediaSession == null) return;
+        boolean playing = isPlaying();
+        boolean isFav = isCurrentTrackFavorite();
+        long actions = PlaybackState.ACTION_PLAY
+                | PlaybackState.ACTION_PAUSE
+                | PlaybackState.ACTION_PLAY_PAUSE
+                | PlaybackState.ACTION_SKIP_TO_NEXT
+                | PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                | PlaybackState.ACTION_SEEK_TO
+                | PlaybackState.ACTION_FAST_FORWARD
+                | PlaybackState.ACTION_REWIND
+                | PlaybackState.ACTION_STOP;
+
+        boolean isEn = "en".equalsIgnoreCase(
+                getSharedPreferences(SonoraWidgetProvider.WIDGET_PREFS, Context.MODE_PRIVATE)
+                        .getString("app_lang", "ru")
+        );
+
+        // Widget-matched controls in Android 11-15 / MIUI / HyperOS system media shade:
+        // Slot 1 (left of Prev): Favorite ♥ | Center: Prev, Play/Pause, Next | Slot 2 (right of Next): Shuffle ⇄
+        // Plus Repeat ↻ and Close ✕ in extended/overflow actions.
+        PlaybackState.CustomAction favAction = new PlaybackState.CustomAction.Builder(
+                ACTION_NOTIF_FAV,
+                isFav
+                        ? (isEn ? "Remove from Favorites" : "Убрать из избранного")
+                        : (isEn ? "Add to Favorites" : "В избранное"),
+                isFav ? R.drawable.ic_notif_fav_on : R.drawable.ic_notif_fav_off
+        ).build();
+
+        PlaybackState.CustomAction shuffleAction = new PlaybackState.CustomAction.Builder(
+                ACTION_NOTIF_SHUFFLE,
+                isQueueShuffled
+                        ? (isEn ? "Shuffled" : "Перемешано")
+                        : (isEn ? "Shuffle" : "Перемешать"),
+                isQueueShuffled ? R.drawable.ic_notif_shuffle_on : R.drawable.ic_notif_shuffle_off
+        ).build();
+
+        int repIcon = "one".equals(repeatMode)
+                ? R.drawable.ic_notif_repeat_one
+                : ("all".equals(repeatMode) ? R.drawable.ic_notif_repeat_all : R.drawable.ic_notif_repeat_off);
+        String repLabel = isEn
+                ? ("one".equals(repeatMode) ? "Repeat track" : ("all".equals(repeatMode) ? "Repeat all" : "Repeat off"))
+                : ("one".equals(repeatMode) ? "Повтор трека" : ("all".equals(repeatMode) ? "Повтор всех" : "Без повтора"));
+        PlaybackState.CustomAction repeatAction = new PlaybackState.CustomAction.Builder(
+                ACTION_NOTIF_REPEAT,
+                repLabel,
+                repIcon
+        ).build();
+
+        PlaybackState.CustomAction closeAction = new PlaybackState.CustomAction.Builder(
+                ACTION_EXIT_APP,
+                isEn ? "Close & exit" : "Закрыть и выйти",
+                R.drawable.ic_notif_close
+        ).build();
+
+        PlaybackState state = new PlaybackState.Builder()
+                .setActions(actions)
+                .addCustomAction(favAction)
+                .addCustomAction(shuffleAction)
+                .addCustomAction(repeatAction)
+                .addCustomAction(closeAction)
+                .setState(
+                        playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                        getPositionMs(),
+                        playing ? playbackSpeed : 0f
+                )
+                .build();
+        mediaSession.setPlaybackState(state);
+    }
+
+    private Bitmap loadNotificationArt(TrackItem t) {
+        return loadTrackArtStatic(getApplicationContext(), t);
+    }
+
+    public static Bitmap loadTrackArtStatic(Context context, TrackItem t) {
+        if (context == null || t == null) return null;
+        try {
+            // 0. Custom cover file saved in app internal storage (/custom_art/<fileName>)
+            if (t.artUrl != null && t.artUrl.contains("/custom_art/")) {
+                int idx = t.artUrl.lastIndexOf("/custom_art/");
+                String filePart = t.artUrl.substring(idx + "/custom_art/".length());
+                int qIdx = filePart.indexOf('?');
+                if (qIdx >= 0) filePart = filePart.substring(0, qIdx);
+                filePart = new File(filePart).getName();
+                File coverFile = new File(new File(context.getFilesDir(), "covers"), filePart);
+                if (coverFile.exists() && coverFile.isFile()) {
+                    Bitmap bmp = BitmapFactory.decodeFile(coverFile.getAbsolutePath());
+                    if (bmp != null) return bmp;
+                }
+            }
+            // 1. Custom base64 cover set by user
+            if (t.artUrl != null && t.artUrl.startsWith("data:image/")) {
+                int comma = t.artUrl.indexOf(',');
+                if (comma > 0) {
+                    byte[] decoded = Base64.decode(t.artUrl.substring(comma + 1), Base64.DEFAULT);
+                    return BitmapFactory.decodeByteArray(decoded, 0, decoded.length);
+                }
+            }
+            // 2. Bundled starter cover image
+            if (t.artUrl != null && t.artUrl.startsWith("img/")) {
+                InputStream is = context.getAssets().open("www/" + t.artUrl);
+                Bitmap bmp = BitmapFactory.decodeStream(is);
+                is.close();
+                if (bmp != null) return bmp;
+            }
+            // 3. Embedded ID3 / FLAC / MediaStore album cover
+            byte[] raw = MediaScanner.loadCoverArtBytes(context, t.uri, t.albumId);
+            if (raw != null && raw.length > 0) {
+                return BitmapFactory.decodeByteArray(raw, 0, raw.length);
+            }
+        } catch (Exception ignored) {}
+        try {
+            return BitmapFactory.decodeResource(context.getResources(), R.mipmap.ic_launcher);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private Notification buildNotification() {
+        if (currentIndex < 0 || currentIndex >= queue.size()) return null;
+        TrackItem t = queue.get(currentIndex);
+        boolean playing = isPlaying();
+        boolean isFav = isCurrentTrackFavorite();
+
+        Intent openApp = new Intent(this, MainActivity.class);
+        openApp.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent contentPi = PendingIntent.getActivity(
+                this, 10, openApp, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        PendingIntent favPi = buildServicePendingIntent(ACTION_NOTIF_FAV, 15);
+        PendingIntent prevPi = buildServicePendingIntent(ACTION_PREV, 11);
+        PendingIntent togglePi = buildServicePendingIntent(ACTION_TOGGLE, 12);
+        PendingIntent nextPi = buildServicePendingIntent(ACTION_NEXT, 13);
+        PendingIntent shufflePi = buildServicePendingIntent(ACTION_NOTIF_SHUFFLE, 16);
+        PendingIntent exitPi = buildServicePendingIntent(ACTION_EXIT_APP, 14);
+
+        // Widget-matched 5-button layout in expanded shade (Fav, Prev, Play/Pause, Next, Shuffle)
+        // and Prev / Play/Pause / Next in compact shade!
+        Notification.MediaStyle style = new Notification.MediaStyle()
+                .setMediaSession(mediaSession.getSessionToken())
+                .setShowActionsInCompactView(1, 2, 3);
+
+        boolean isEn = "en".equalsIgnoreCase(
+                getSharedPreferences(SonoraWidgetProvider.WIDGET_PREFS, Context.MODE_PRIVATE)
+                        .getString("app_lang", "ru")
+        );
+
+        String repBadge = isEn
+                ? ("one".equals(repeatMode) ? "Repeat 1" : ("all".equals(repeatMode) ? "Repeat all" : "No repeat"))
+                : ("one".equals(repeatMode) ? "Повтор 1" : ("all".equals(repeatMode) ? "Повтор всех" : "Без повтора"));
+        String shufBadge = isQueueShuffled ? (isEn ? " • Shuffled" : " • Перемешано") : "";
+        String subLine = (t.album != null && !t.album.trim().isEmpty())
+                ? (t.album + " • " + repBadge + shufBadge)
+                : (repBadge + shufBadge);
+
+        Notification.Builder nb = new Notification.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_music)
+                .setContentTitle(t.title)
+                .setContentText(t.artist)
+                .setSubText(subLine)
+                .setContentIntent(contentPi)
+                .setDeleteIntent(exitPi)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setOngoing(playing)
+                .setOnlyAlertOnce(true)
+                .setColorized(true)
+                .setStyle(style)
+                .addAction(new Notification.Action.Builder(
+                        isFav ? R.drawable.ic_notif_fav_on : R.drawable.ic_notif_fav_off,
+                        isFav
+                                ? (isEn ? "Favorited" : "В избранном")
+                                : (isEn ? "Favorite" : "В избранное"),
+                        favPi).build())
+                .addAction(new Notification.Action.Builder(
+                        R.drawable.ic_notif_prev, isEn ? "Prev" : "Назад", prevPi).build())
+                .addAction(new Notification.Action.Builder(
+                        playing ? R.drawable.ic_notif_pause : R.drawable.ic_notif_play,
+                        playing ? (isEn ? "Pause" : "Пауза") : (isEn ? "Play" : "Играть"),
+                        togglePi).build())
+                .addAction(new Notification.Action.Builder(
+                        R.drawable.ic_notif_next, isEn ? "Next" : "Далее", nextPi).build())
+                .addAction(new Notification.Action.Builder(
+                        isQueueShuffled ? R.drawable.ic_notif_shuffle_on : R.drawable.ic_notif_shuffle_off,
+                        isQueueShuffled
+                                ? (isEn ? "Shuffled" : "Перемешано")
+                                : (isEn ? "Shuffle" : "Перемешать"),
+                        shufflePi).build());
+
+        Bitmap cover = loadNotificationArt(t);
+        if (cover != null) {
+            nb.setLargeIcon(cover);
+        }
+        return nb.build();
+    }
+
+    private PendingIntent buildServicePendingIntent(String action, int reqCode) {
+        Intent i = new Intent(this, MusicService.class);
+        i.setAction(action);
+        return PendingIntent.getService(
+                this, reqCode, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+    }
+
+    /**
+     * Stops music immediately, synchronously commits exact playback position to disk,
+     * clears notification shade, closes MainActivity task, and shuts down app.
+     */
+    public synchronized void shutdownAndExitApp() {
+        long finalPos = getPositionMs();
+        pendingColdResumePosMs = finalPos;
+        lastKnownPositionMs = finalPos;
+        persistWidgetPlaybackState(true);
+        flushPlaybackStats(true, true);
+        unregisterNoisyReceiver();
+        releaseMediaPlayer();
+        if (audioManager != null && focusRequest != null) {
+            try { audioManager.abandonAudioFocusRequest(focusRequest); } catch (Exception ignored) {}
+        }
+        if (mediaSession != null) {
+            try {
+                PlaybackState stopped = new PlaybackState.Builder()
+                        .setState(PlaybackState.STATE_STOPPED, finalPos, 0f)
+                        .build();
+                mediaSession.setPlaybackState(stopped);
+                mediaSession.setActive(false);
+            } catch (Exception ignored) {}
+        }
+        try {
+            stopForeground(true);
+        } catch (Exception ignored) {}
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            try { nm.cancel(NOTIF_ID); } catch (Exception ignored) {}
+        }
+        isForegroundStarted = false;
+        SonoraWidgetProvider.updateAllWidgets(getApplicationContext());
+
+        notifyWeb("exit_app");
+        stopSelf();
+
+        mainHandler.postDelayed(() -> {
+            android.os.Process.killProcess(android.os.Process.myPid());
+            System.exit(0);
+        }, 180);
+    }
+
+    public synchronized void flushStateSynchronously() {
+        long pos = getPositionMs();
+        if (!isPlaying() && pos > 0L) {
+            pendingColdResumePosMs = pos;
+        }
+        lastKnownPositionMs = pos;
+        persistWidgetPlaybackState(true);
+        flushPlaybackStats(true, true);
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        synchronized (this) {
+            long pos = getPositionMs();
+            lastKnownPositionMs = pos;
+            if (!isPlaying()) {
+                pendingColdResumePosMs = pos;
+            }
+            persistWidgetPlaybackState(true);
+            flushPlaybackStats(true, true);
+        }
+        SonoraWidgetProvider.updateAllWidgets(getApplicationContext());
+        super.onTaskRemoved(rootIntent);
+    }
+
+    private int getEffectiveMusicStreamVolume() {
+        if (audioManager == null) return 0;
+        try {
+            int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    && audioManager.isStreamMute(AudioManager.STREAM_MUSIC)) {
+                return 0;
+            }
+            return Math.max(0, cur);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    public synchronized void checkSystemVolumeZeroPause() {
+        if (audioManager == null) return;
+        int effectiveVol = getEffectiveMusicStreamVolume();
+        if (lastMusicStreamVolume < 0) {
+            lastMusicStreamVolume = effectiveVol;
+            return;
+        }
+        int prevVol = lastMusicStreamVolume;
+        lastMusicStreamVolume = effectiveVol;
+
+        if (prevVol > 0 && effectiveVol == 0) {
+            if (isPlaying()) {
+                pausePlayback();
+                pausedByZeroVolume = true;
+                notifyWeb("system_volume_zero_paused");
+            } else {
+                pausedByZeroVolume = false;
+                notifyWeb("system_volume_zero_idle");
+            }
+        } else if (prevVol == 0 && effectiveVol >= 1) {
+            if (pausedByZeroVolume) {
+                pausedByZeroVolume = false;
+                if (!isPlaying()) {
+                    resumePlaybackWithSoftFade();
+                }
+                notifyWeb("system_volume_resumed");
+            } else {
+                notifyWeb("system_volume_restored_idle");
+            }
+        }
+    }
+
+    private void registerSystemVolumeWatchers() {
+        if (volumeWatchersRegistered) return;
+        lastMusicStreamVolume = getEffectiveMusicStreamVolume();
+        try {
+            IntentFilter vf = new IntentFilter();
+            vf.addAction(ACTION_VOLUME_CHANGED);
+            vf.addAction(ACTION_STREAM_MUTE_CHANGED);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(systemVolumeReceiver, vf, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(systemVolumeReceiver, vf);
+            }
+        } catch (Exception ignored) {}
+        try {
+            getContentResolver().registerContentObserver(
+                    Settings.System.CONTENT_URI,
+                    true,
+                    systemVolumeObserver
+            );
+        } catch (Exception ignored) {}
+        try {
+            if (audioManager != null) {
+                audioManager.registerAudioDeviceCallback(audioDeviceCallback, mainHandler);
+            }
+        } catch (Exception ignored) {}
+        volumeWatchersRegistered = true;
+    }
+
+    private void unregisterSystemVolumeWatchers() {
+        if (!volumeWatchersRegistered) return;
+        try {
+            unregisterReceiver(systemVolumeReceiver);
+        } catch (Exception ignored) {}
+        try {
+            getContentResolver().unregisterContentObserver(systemVolumeObserver);
+        } catch (Exception ignored) {}
+        try {
+            if (audioManager != null) {
+                audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);
+            }
+        } catch (Exception ignored) {}
+        volumeWatchersRegistered = false;
+    }
+
+    private void registerNoisyReceiver() {
+        if (noisyReceiverRegistered) return;
+        try {
+            IntentFilter filter = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(noisyReceiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(noisyReceiver, filter);
+            }
+            noisyReceiverRegistered = true;
+        } catch (Exception ignored) {}
+    }
+
+    private void unregisterNoisyReceiver() {
+        if (!noisyReceiverRegistered) return;
+        try {
+            unregisterReceiver(noisyReceiver);
+        } catch (Exception ignored) {}
+        noisyReceiverRegistered = false;
+    }
+
+    private void releaseAudioEffects() {
+        if (loudnessEnhancer != null) {
+            try { loudnessEnhancer.release(); } catch (Exception ignored) {}
+            loudnessEnhancer = null;
+        }
+        if (equalizer != null) {
+            try { equalizer.release(); } catch (Exception ignored) {}
+            equalizer = null;
+        }
+        if (bassBoost != null) {
+            try { bassBoost.release(); } catch (Exception ignored) {}
+            bassBoost = null;
+        }
+    }
+
+    private void releaseMediaPlayer() {
+        releaseAudioEffects();
+        if (mediaPlayer != null) {
+            try {
+                mediaPlayer.reset();
+                mediaPlayer.release();
+            } catch (Exception ignored) {}
+            mediaPlayer = null;
+        }
+        isPrepared = false;
+    }
+
+    // ==================== HOME SCREEN WIDGET INTEGRATION & COLD-START RESTORE ====================
+
+    public synchronized TrackItem getCurrentTrackForWidget() {
+        if (currentIndex >= 0 && currentIndex < queue.size()) {
+            return queue.get(currentIndex);
+        }
+        return null;
+    }
+
+    public synchronized String getRepeatModeForWidget() {
+        return repeatMode != null ? repeatMode : "all";
+    }
+
+    public synchronized boolean isShuffledForWidget() {
+        return isQueueShuffled;
+    }
+
+    public Bitmap loadCoverForWidget(TrackItem item) {
+        return loadTrackArtStatic(getApplicationContext(), item);
+    }
+
+    public void notifyWidgetFavoriteChanged() {
+        refreshNotificationOnly();
+        notifyWeb("widget_favorite_changed");
+    }
+
+    public synchronized void setWidgetShuffleFromWeb(boolean shuffled, JSONArray preShuffleIdsArr) {
+        this.isQueueShuffled = shuffled;
+        this.preShuffleQueueIds.clear();
+        if (preShuffleIdsArr != null) {
+            for (int i = 0; i < preShuffleIdsArr.length(); i++) {
+                String id = preShuffleIdsArr.optString(i, "");
+                if (!id.isEmpty()) this.preShuffleQueueIds.add(id);
+            }
+        }
+        persistWidgetQueueSnapshot();
+        refreshNotificationOnly();
+        SonoraWidgetProvider.updateAllWidgets(getApplicationContext());
+    }
+
+    private synchronized void loadWidgetModesFromPrefs() {
+        try {
+            SharedPreferences sp = getSharedPreferences(SonoraWidgetProvider.WIDGET_PREFS, MODE_PRIVATE);
+            String rep = sp.getString("repeatMode", "all");
+            if ("one".equals(rep) || "all".equals(rep) || "off".equals(rep)) {
+                this.repeatMode = rep;
+            }
+            this.isQueueShuffled = sp.getBoolean("isShuffled", false);
+            this.skipStepMs = Math.max(3, Math.min(120, sp.getInt("skipStepSec", 15))) * 1000;
+            String rawPre = sp.getString("preShuffleIdsJson", "");
+            if (rawPre != null && !rawPre.isEmpty()) {
+                JSONArray arr = new JSONArray(rawPre);
+                preShuffleQueueIds.clear();
+                for (int i = 0; i < arr.length(); i++) {
+                    String id = arr.optString(i, "");
+                    if (!id.isEmpty()) preShuffleQueueIds.add(id);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private synchronized void persistWidgetQueueSnapshot() {
+        try {
+            SharedPreferences sp = getSharedPreferences(SonoraWidgetProvider.WIDGET_PREFS, MODE_PRIVATE);
+            SharedPreferences.Editor ed = sp.edit();
+            JSONArray qArr = new JSONArray();
+            int total = queue.size();
+            int limit = Math.min(total, 260);
+            int start = 0;
+            if (total > limit && currentIndex > limit / 2) {
+                start = Math.min(total - limit, currentIndex - limit / 2);
+            }
+            int savedCurIdx = 0;
+            for (int i = start; i < start + limit; i++) {
+                TrackItem ti = queue.get(i);
+                if (ti == null) continue;
+                if (i == currentIndex) savedCurIdx = qArr.length();
+                JSONObject jo = ti.toJson();
+                if (i != currentIndex && ti.artUrl != null && ti.artUrl.startsWith("data:image/")) {
+                    jo.put("artUrl", "");
+                }
+                qArr.put(jo);
+            }
+            JSONArray preArr = new JSONArray();
+            for (String id : preShuffleQueueIds) {
+                preArr.put(id);
+            }
+            ed.putString("queueJson", qArr.toString());
+            ed.putInt("queueIndex", savedCurIdx);
+            ed.putBoolean("isShuffled", isQueueShuffled);
+            ed.putString("preShuffleIdsJson", preArr.toString());
+            ed.putString("repeatMode", repeatMode);
+            if (currentIndex >= 0 && currentIndex < queue.size()) {
+                TrackItem cur = queue.get(currentIndex);
+                ed.putString("curId", cur.id != null ? cur.id : "");
+                ed.putString("curTitle", cur.title != null ? cur.title : "");
+                ed.putString("curArtist", cur.artist != null ? cur.artist : "");
+                ed.putString("curAlbum", cur.album != null ? cur.album : "");
+                ed.putString("curUri", cur.uri != null ? cur.uri : "");
+                ed.putString("curArtUrl", cur.artUrl != null ? cur.artUrl : "");
+                ed.putLong("curAlbumId", cur.albumId);
+                ed.putLong("curDurationMs", getDurationMs());
+                ed.putLong("curPositionMs", getPositionMs());
+            }
+            ed.apply();
+        } catch (Exception ignored) {}
+    }
+
+    private synchronized void persistWidgetPlaybackState() {
+        persistWidgetPlaybackState(false);
+    }
+
+    private synchronized void persistWidgetPlaybackState(boolean syncCommit) {
+        try {
+            if (currentIndex < 0 || currentIndex >= queue.size()) return;
+            TrackItem cur = queue.get(currentIndex);
+            long pos = getPositionMs();
+            SharedPreferences.Editor ed = getSharedPreferences(SonoraWidgetProvider.WIDGET_PREFS, MODE_PRIVATE)
+                    .edit()
+                    .putString("curId", cur.id != null ? cur.id : "")
+                    .putString("curTitle", cur.title != null ? cur.title : "")
+                    .putString("curArtist", cur.artist != null ? cur.artist : "")
+                    .putString("curAlbum", cur.album != null ? cur.album : "")
+                    .putString("curUri", cur.uri != null ? cur.uri : "")
+                    .putString("curArtUrl", cur.artUrl != null ? cur.artUrl : "")
+                    .putLong("curAlbumId", cur.albumId)
+                    .putLong("curDurationMs", getDurationMs())
+                    .putLong("curPositionMs", pos)
+                    .putLong("savedAtEpochMs", System.currentTimeMillis())
+                    .putString("repeatMode", repeatMode)
+                    .putBoolean("isShuffled", isQueueShuffled);
+            if (syncCommit) {
+                ed.commit();
+            } else {
+                ed.apply();
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private synchronized boolean restorePersistedQueueIfNeeded() {
+        if (!queue.isEmpty()) return true;
+        loadWidgetModesFromPrefs();
+        try {
+            SharedPreferences sp = getSharedPreferences(SonoraWidgetProvider.WIDGET_PREFS, MODE_PRIVATE);
+            String rawQ = sp.getString("queueJson", "");
+            int savedIdx = sp.getInt("queueIndex", 0);
+            if (rawQ != null && !rawQ.isEmpty()) {
+                JSONArray arr = new JSONArray(rawQ);
+                for (int i = 0; i < arr.length(); i++) {
+                    TrackItem ti = TrackItem.fromJson(arr.getJSONObject(i));
+                    if (ti != null && ti.uri != null && !ti.uri.isEmpty()) {
+                        queue.add(ti);
+                    }
+                }
+                if (!queue.isEmpty()) {
+                    String savedId = sp.getString("curId", "");
+                    int matchedIdx = -1;
+                    if (savedId != null && !savedId.isEmpty()) {
+                        for (int i = 0; i < queue.size(); i++) {
+                            TrackItem ti = queue.get(i);
+                            if (ti != null && savedId.equals(ti.id)) {
+                                matchedIdx = i;
+                                break;
+                            }
+                        }
+                    }
+                    currentIndex = (matchedIdx >= 0)
+                            ? matchedIdx
+                            : Math.max(0, Math.min(savedIdx, queue.size() - 1));
+                    long savedPos = Math.max(0L, sp.getLong("curPositionMs", 0L));
+                    if (savedPos > 200L) {
+                        pendingColdResumePosMs = savedPos;
+                        lastKnownPositionMs = savedPos;
+                    }
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {}
+
+        // Fallback if user tapped Play on widget before ever opening Sonora
+        try {
+            List<TrackItem> scanned = MediaScanner.scanMediaStore(getApplicationContext());
+            if (scanned != null && !scanned.isEmpty()) {
+                queue.addAll(scanned);
+                currentIndex = 0;
+                persistWidgetQueueSnapshot();
+                return true;
+            }
+        } catch (Exception ignored) {}
+        return !queue.isEmpty();
+    }
+
+    private void handleWidgetCommandFromStart(String action) {
+        synchronized (this) {
+            restorePersistedQueueIfNeeded();
+            if (!isForegroundStarted) {
+                Notification n = buildNotification();
+                if (n == null) {
+                    n = new Notification.Builder(this, CHANNEL_ID)
+                            .setSmallIcon(R.drawable.ic_stat_music)
+                            .setContentTitle("Sonora")
+                            .setContentText("Готов к воспроизведению")
+                            .setVisibility(Notification.VISIBILITY_PUBLIC)
+                            .build();
+                }
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                    } else {
+                        startForeground(NOTIF_ID, n);
+                    }
+                    isForegroundStarted = true;
+                } catch (Exception ignored) {}
+            }
+        }
+        handleWidgetCommand(action);
+        if (!isPlaying() && queue.isEmpty()) {
+            try { stopForeground(true); } catch (Exception ignored) {}
+            isForegroundStarted = false;
+            stopSelf();
+        }
+    }
+
+    public synchronized void handleWidgetCommand(String action) {
+        if (action == null) return;
+        restorePersistedQueueIfNeeded();
+
+        switch (action) {
+            case SonoraWidgetProvider.ACTION_WIDGET_TOGGLE:
+                togglePlayback();
+                break;
+            case SonoraWidgetProvider.ACTION_WIDGET_NEXT:
+                skipToNext(true);
+                break;
+            case SonoraWidgetProvider.ACTION_WIDGET_PREV:
+                skipToPrev();
+                break;
+            case SonoraWidgetProvider.ACTION_WIDGET_REW:
+                skipByMs(-skipStepMs);
+                break;
+            case SonoraWidgetProvider.ACTION_WIDGET_FF:
+                skipByMs(skipStepMs);
+                break;
+            case SonoraWidgetProvider.ACTION_WIDGET_REPEAT: {
+                String next = "all".equals(repeatMode)
+                        ? "one"
+                        : ("one".equals(repeatMode) ? "off" : "all");
+                setRepeatMode(next);
+                notifyWeb("repeat_changed");
+                break;
+            }
+            case SonoraWidgetProvider.ACTION_WIDGET_SHUFFLE:
+                toggleWidgetShuffle();
+                break;
+        }
+        SonoraWidgetProvider.updateAllWidgets(getApplicationContext());
+    }
+
+    private synchronized void toggleWidgetShuffle() {
+        if (queue.size() <= 1) return;
+        if (!isQueueShuffled) {
+            preShuffleQueueIds.clear();
+            for (TrackItem ti : queue) {
+                if (ti != null && ti.id != null) preShuffleQueueIds.add(ti.id);
+            }
+            TrackItem cur = (currentIndex >= 0 && currentIndex < queue.size())
+                    ? queue.get(currentIndex)
+                    : queue.get(0);
+            List<TrackItem> others = new ArrayList<>();
+            for (int i = 0; i < queue.size(); i++) {
+                if (i != currentIndex) others.add(queue.get(i));
+            }
+            Collections.shuffle(others);
+            queue.clear();
+            queue.add(cur);
+            queue.addAll(others);
+            currentIndex = 0;
+            isQueueShuffled = true;
+        } else {
+            String curId = (currentIndex >= 0 && currentIndex < queue.size())
+                    ? queue.get(currentIndex).id
+                    : "";
+            Map<String, TrackItem> byId = new HashMap<>();
+            for (TrackItem ti : queue) {
+                if (ti != null && ti.id != null) byId.put(ti.id, ti);
+            }
+            List<TrackItem> restored = new ArrayList<>();
+            for (String id : preShuffleQueueIds) {
+                TrackItem found = byId.remove(id);
+                if (found != null) restored.add(found);
+            }
+            restored.addAll(byId.values());
+            if (!restored.isEmpty()) {
+                queue.clear();
+                queue.addAll(restored);
+                int idx = 0;
+                for (int i = 0; i < queue.size(); i++) {
+                    if (curId != null && curId.equals(queue.get(i).id)) {
+                        idx = i;
+                        break;
+                    }
+                }
+                currentIndex = idx;
+            }
+            isQueueShuffled = false;
+            preShuffleQueueIds.clear();
+        }
+        persistWidgetQueueSnapshot();
+        updateSessionAndNotification();
+        notifyWeb("widget_shuffle_changed");
+    }
+
+    @Override
+    public void onDestroy() {
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
+        persistWidgetPlaybackState(true);
+        cancelTrackGap();
+        flushPlaybackStats(true, true);
+        mainHandler.removeCallbacksAndMessages(null);
+        unregisterSystemVolumeWatchers();
+        unregisterNoisyReceiver();
+        releaseMediaPlayer();
+        cleanupSeekableCacheFile();
+        if (mediaSession != null) {
+            try {
+                mediaSession.setActive(false);
+                mediaSession.release();
+            } catch (Exception ignored) {}
+        }
+        if (audioManager != null && focusRequest != null) {
+            try { audioManager.abandonAudioFocusRequest(focusRequest); } catch (Exception ignored) {}
+        }
+        super.onDestroy();
+    }
+}

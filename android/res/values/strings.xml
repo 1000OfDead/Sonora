@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sonora</string>
+    <string name="widget_name">Sonora • Проигрыватель</string>
+    <string name="widget_description">Универсальный растягиваемый виджет плеера (от 3×1 до 4×1 и 4×2) с синхронизацией темы и прозрачности</string>
+</resources>
