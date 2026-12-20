@@ -16,9 +16,9 @@ const crypto = require("crypto");
 
 const PORT = Number(process.env.PORT || 3000);
 const WWW_ROOT = path.join(__dirname, "android", "assets", "www");
-const APK_PATH = fs.existsSync("/home/user/Sonora-v1.9.48.apk")
-  ? "/home/user/Sonora-v1.9.48.apk"
-  : path.join(__dirname, "dist", "Sonora-v1.9.48.apk");
+const APK_PATH = fs.existsSync("/home/user/Sonora-v1.9.49.apk")
+  ? "/home/user/Sonora-v1.9.49.apk"
+  : path.join(__dirname, "dist", "Sonora-v1.9.49.apk");
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -3094,18 +3094,19 @@ const server = http.createServer(async (req, res) => {
       sha256 = crypto.createHash("sha256").update(buf).digest("hex");
     }
     const manifest = {
-      versionName: "1.9.48",
-      versionCode: 238,
-      realBuildCount: 69,
-      title: "Исправление жестов TWS Bluetooth-наушников и красная плашка наушников",
-      summary: "Исправлена работа сенсорных жестов беспроводных наушников (A9 pro ANC, TWS, Bluetooth AVRCP), а плашка активных наушников на экране плеера перенесена к «SONORA OFFLINE» и оформлена в красном стиле.",
+      versionName: "1.9.49",
+      versionCode: 239,
+      realBuildCount: 70,
+      title: "Полный стек Bluetooth AVRCP 1.6 + MediaBrowserService для A9 Pro ANC и смарт-кейсов",
+      summary: "Реализована полная системная архитектура уровня Musicolet для беспроводных наушников A9 Pro ANC и зарядных смарт-кейсов с экраном (MediaBrowserService, синхронизация очереди AVRCP 1.6, 30-мс PCM-захват медиа-сессии, фикс гонки A2DP PlaybackState и живой индикатор отклика кнопок).",
       notes: [
-        "Надёжная работа жестов 1× / 2× / 3× и переключения треков на беспроводных наушниках (включая A9 pro ANC и Xiaomi HyperOS)",
-        "Плашка подключённых наушников перенесена вплотную к «SONORA OFFLINE» и покрашена в фирменный красный стиль со светящейся векторной иконкой"
+        "MediaBrowserService + синхронизация очереди Queue / ActiveQueueItemId для работы сенсоров и смарт-кейса A9 Pro ANC на Xiaomi HyperOS",
+        "Исправлена гонка состояния PlaybackState при старте Bluetooth A2DP + добавлен беззвучный 30-мс PCM-захват системной медиа-сессии",
+        "Добавлен живой монитор входящих нажатий наушников/кейса в «Настройки → Звук → Наушники и Bluetooth-аудио»"
       ],
       sizeBytes,
       sha256,
-      apkUrl: "/Sonora-v1.9.48.apk",
+      apkUrl: "/Sonora-v1.9.49.apk",
       publishedAt: new Date().toISOString()
     };
     res.writeHead(200, {
@@ -3127,7 +3128,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {
       "Content-Type": MIME_MAP[".apk"],
       "Content-Length": stat.size,
-      "Content-Disposition": 'attachment; filename="Sonora-v1.9.48.apk"'
+      "Content-Disposition": 'attachment; filename="Sonora-v1.9.49.apk"'
     });
     fs.createReadStream(APK_PATH).pipe(res);
     return;

@@ -209,11 +209,14 @@ public class MainActivity extends Activity {
         appUpdateManager.cleanupInstalledOrStaleUpdateApksAsync();
 
         Intent svcIntent = new Intent(this, MusicService.class);
+        try {
+            startService(svcIntent);
+        } catch (Exception ignored) {}
         bindService(svcIntent, serviceConnection, Context.BIND_AUTO_CREATE);
         attachServiceListener(MusicService.getActiveInstance());
 
         handleIncomingIntent(getIntent());
-        webView.loadUrl("https://" + VIRTUAL_HOST + "/index.html?v=238");
+        webView.loadUrl("https://" + VIRTUAL_HOST + "/index.html?v=239");
         requestNotificationPermissionIfNeeded();
     }
 
@@ -382,10 +385,29 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event != null && MusicService.isSupportedHardwareMediaKey(event.getKeyCode())) {
-            MusicService svc = getServiceOrActive();
-            if (svc != null && svc.dispatchHardwareMediaKeyEvent(event)) {
-                return true;
+        if (event != null) {
+            int effCode = MusicService.resolveEffectiveMediaKeyCode(event);
+            if (MusicService.isSupportedHardwareMediaKey(effCode)) {
+                MusicService svc = getServiceOrActive();
+                if (svc != null && svc.dispatchHardwareMediaKeyEvent(event, "WindowKey")) {
+                    return true;
+                }
+            } else if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                try {
+                    android.view.InputDevice dev = event.getDevice();
+                    if (dev != null && dev.isExternal()
+                            && event.getKeyCode() != KeyEvent.KEYCODE_VOLUME_UP
+                            && event.getKeyCode() != KeyEvent.KEYCODE_VOLUME_DOWN
+                            && event.getKeyCode() != KeyEvent.KEYCODE_BACK) {
+                        String devName = dev.getName() != null ? dev.getName() : "BT HID";
+                        MusicService.recordHeadsetSignalStatic(
+                                getApplicationContext(),
+                                "HID " + KeyEvent.keyCodeToString(event.getKeyCode())
+                                        + " [scan " + event.getScanCode() + "]",
+                                devName
+                        );
+                    }
+                } catch (Throwable ignored) {}
             }
         }
         boolean handled = super.dispatchKeyEvent(event);
@@ -496,7 +518,7 @@ public class MainActivity extends Activity {
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
         ws.setDatabaseEnabled(false);
-        ws.setMediaPlaybackRequiresUserGesture(false);
+        ws.setMediaPlaybackRequiresUserGesture(true);
         ws.setAllowFileAccess(false);
         ws.setAllowContentAccess(true);
         ws.setSupportZoom(false);
@@ -1149,8 +1171,8 @@ public class MainActivity extends Activity {
         public String getPlatformInfo() {
             JSONObject o = new JSONObject();
             try {
-                String vName = "1.9.48";
-                int vCode = 238;
+                String vName = "1.9.49";
+                int vCode = 239;
                 try {
                     PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
                     if (pi.versionName != null && !pi.versionName.isEmpty()) {
@@ -1579,7 +1601,7 @@ public class MainActivity extends Activity {
                         conn.setConnectTimeout(10000);
                         conn.setReadTimeout(15000);
                         conn.setInstanceFollowRedirects(true);
-                        conn.setRequestProperty("User-Agent", "SonoraPlayer/1.9.48");
+                        conn.setRequestProperty("User-Agent", "SonoraPlayer/1.9.49");
                         try {
                             if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
                                 return readAllStreamBytes(conn.getInputStream());
@@ -2446,6 +2468,24 @@ public class MainActivity extends Activity {
                         tr("Доступ к Bluetooth уже предоставлен", "Bluetooth access already granted"),
                         Toast.LENGTH_SHORT
                 ).show();
+            });
+        }
+
+        @JavascriptInterface
+        public void openAppSystemSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                    i.setData(Uri.fromParts("package", getPackageName(), null));
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(i);
+                } catch (Exception e) {
+                    Toast.makeText(
+                            MainActivity.this,
+                            tr("Не удалось открыть системные настройки Sonora", "Could not open app settings"),
+                            Toast.LENGTH_SHORT
+                    ).show();
+                }
             });
         }
 

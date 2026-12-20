@@ -125,7 +125,13 @@ class SonoraAudioEngine {
         }
       } else if (state) {
         this._syncFromAndroidState(state);
-      } else if (eventType === "audio_devices_changed") {
+      } else if (
+        eventType === "audio_devices_changed" ||
+        eventType === "headset_button_event"
+      ) {
+        this.refreshAudioOutputState();
+      }
+      if (eventType === "headset_button_event" && (!state || !state.audioOutput)) {
         this.refreshAudioOutputState();
       }
       this.emit(eventType || "android_event");

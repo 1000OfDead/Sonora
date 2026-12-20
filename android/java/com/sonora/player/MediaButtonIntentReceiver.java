@@ -8,7 +8,7 @@ import android.os.Build;
 import android.view.KeyEvent;
 
 /**
- * Receives hardware & wireless Bluetooth (AVRCP / TWS / BLE Audio) media button events
+ * Receives hardware & wireless Bluetooth (AVRCP / TWS / BLE Audio / HID) media button events
  * even when Sonora is paused in the background or the screen is off.
  */
 public class MediaButtonIntentReceiver extends BroadcastReceiver {
@@ -28,33 +28,45 @@ public class MediaButtonIntentReceiver extends BroadcastReceiver {
         } catch (Exception ignored) {}
         if (event == null) return;
 
+        int code = MusicService.resolveEffectiveMediaKeyCode(event);
         SharedPreferences sp = context.getSharedPreferences(
                 SonoraWidgetProvider.WIDGET_PREFS,
                 Context.MODE_PRIVATE
         );
         if (!sp.getBoolean("hp_buttons_enabled", true)) {
+            MusicService.recordHeadsetSignalStatic(
+                    context,
+                    MusicService.describeKeyCodeShort(code) + " (выкл)",
+                    "MediaButtonReceiver"
+            );
             return;
         }
 
         MusicService active = MusicService.getActiveInstance();
         if (active != null) {
-            active.dispatchHardwareMediaKeyEvent(event);
+            active.dispatchHardwareMediaKeyEvent(event, "MediaButtonReceiver");
             if (isOrderedBroadcast()) {
                 try { abortBroadcast(); } catch (Exception ignored) {}
             }
             return;
         }
 
-        // Only wake cold service on key-down of actionable playback keys when a saved queue exists
-        if (event.getAction() != KeyEvent.ACTION_DOWN || event.getRepeatCount() > 0) {
+        // Cold-start service on actionable playback keys when a saved queue exists
+        if (event.getRepeatCount() > 0 || (event.getFlags() & KeyEvent.FLAG_CANCELED) != 0) {
             return;
         }
-        int code = event.getKeyCode();
+        if (event.getAction() != KeyEvent.ACTION_DOWN && event.getAction() != KeyEvent.ACTION_UP) {
+            return;
+        }
         boolean wakeableKey = (code == KeyEvent.KEYCODE_HEADSETHOOK
                 || code == KeyEvent.KEYCODE_MEDIA_PLAY
+                || code == KeyEvent.KEYCODE_MEDIA_PAUSE
                 || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
                 || code == KeyEvent.KEYCODE_MEDIA_NEXT
-                || code == KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+                || code == KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD
+                || code == KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                || code == KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD
+                || code == KeyEvent.KEYCODE_MUSIC);
         if (!wakeableKey) return;
 
         String savedQueue = sp.getString("queueJson", "");

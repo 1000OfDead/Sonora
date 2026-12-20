@@ -11268,6 +11268,36 @@
           <button class="pill-btn" id="btn-hp-open-bt" type="button">ᛒ Bluetooth-пары</button>
         </div>
 
+        ${
+          window.SonoraAndroid
+            ? `<button class="pill-btn" id="btn-hp-app-perms" type="button" style="width:100%;justify-content:center;margin-top:8px;font-size:12px;">
+                ⚙️ Разрешения и автозапуск Sonora (Xiaomi / HyperOS)
+              </button>`
+            : ""
+        }
+
+        <div class="hp-signal-monitor ${
+          outInfo.lastSignalLabel ? "has-signal" : ""
+        }" id="hp-signal-monitor">
+          <div class="hp-sig-left">
+            <span class="hp-sig-title">Отклик кнопок наушников и кейса</span>
+            <span class="hp-sig-val" id="hp-sig-val">${escapeHtml(
+              outInfo.lastSignalLabel
+                ? `${outInfo.lastSignalLabel}${
+                    outInfo.lastSignalSource ? ` • ${outInfo.lastSignalSource}` : ""
+                  }`
+                : "Нажмите сенсор наушника или кнопку на кейсе для проверки"
+            )}</span>
+          </div>
+          <span class="hp-sig-badge" id="hp-sig-badge">${escapeHtml(
+            outInfo.lastSignalTime
+              ? `${outInfo.lastSignalTime}${
+                  outInfo.signalCount ? ` (#${outInfo.signalCount})` : ""
+                }`
+              : "Ожидание"
+          )}</span>
+        </div>
+
         <div class="toggle-row mt-14">
           <div>
             <div class="toggle-title">Автопауза при отключении наушников</div>
@@ -11302,8 +11332,8 @@
           state.prefs.headphoneButtonsEnabled !== false ? "" : "dimmed"
         }">
           <div>
-            <div class="toggle-title">Жесты 2× и 3× нажатия на гарнитуре</div>
-            <div class="toggle-sub">1× Пауза/Пуск • 2× Следующий трек • 3× Предыдущий трек</div>
+            <div class="toggle-title">Жесты 2× / 3× / 4× нажатия на гарнитуре</div>
+            <div class="toggle-sub">1× Пауза/Пуск • 2× Следующий • 3× Предыдущий • 4× Перемотка +${step}с</div>
           </div>
           <button class="switch-btn ${
             state.prefs.headphoneMultiClick !== false ? "on" : ""
@@ -11547,6 +11577,13 @@
       haptic();
       if (window.SonoraAndroid && window.SonoraAndroid.requestBluetoothConnectPermission) {
         window.SonoraAndroid.requestBluetoothConnectPermission();
+      }
+    });
+
+    document.getElementById("btn-hp-app-perms")?.addEventListener("click", () => {
+      haptic();
+      if (window.SonoraAndroid && window.SonoraAndroid.openAppSystemSettings) {
+        window.SonoraAndroid.openAppSystemSettings();
       }
     });
 
@@ -14257,7 +14294,7 @@
         );
       });
     } else if (type === "aboutUs") {
-      const appVer = window.SONORA_APP_VERSION || "1.9.48";
+      const appVer = window.SONORA_APP_VERSION || "1.9.49";
       const buildNum =
         window.SONORA_REAL_BUILD_COUNT ||
         (Array.isArray(window.SONORA_CHANGELOG) ? window.SONORA_CHANGELOG.length : 64);
@@ -16056,6 +16093,25 @@
 
     if (event === "sleep_triggered") {
       showToast("🌙 Таймер сна остановил воспроизведение");
+    }
+
+    if (event === "headset_button_event") {
+      const info = getAudioOutputInfo();
+      const mon = document.getElementById("hp-signal-monitor");
+      const valEl = document.getElementById("hp-sig-val");
+      const badgeEl = document.getElementById("hp-sig-badge");
+      if (mon && valEl && badgeEl && info.lastSignalLabel) {
+        mon.classList.add("has-signal", "pulse");
+        valEl.textContent = `${info.lastSignalLabel}${
+          info.lastSignalSource ? ` • ${info.lastSignalSource}` : ""
+        }`;
+        badgeEl.textContent = info.lastSignalTime
+          ? `${info.lastSignalTime}${
+              info.signalCount ? ` (#${info.signalCount})` : ""
+            }`
+          : "Принято";
+        setTimeout(() => mon.classList.remove("pulse"), 550);
+      }
     }
 
     if (

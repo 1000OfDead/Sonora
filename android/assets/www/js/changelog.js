@@ -2,18 +2,54 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "1.9.48";
-window.SONORA_BUILD_NUMBER = 238;
-window.SONORA_REAL_BUILD_COUNT = 69;
+window.SONORA_APP_VERSION = "1.9.49";
+window.SONORA_BUILD_NUMBER = 239;
+window.SONORA_REAL_BUILD_COUNT = 70;
 window.SONORA_RELEASE_DATE = "20.12.2026";
 
 window.SONORA_CHANGELOG = [
   {
-    version: "1.9.48",
-    code: 238,
+    version: "1.9.49",
+    code: 239,
     date: "20 декабря 2026",
     tag: "Актуальный релиз",
     tagType: "current",
+    title: "Полный стек Bluetooth AVRCP 1.6 + MediaBrowserService для A9 Pro ANC и смарт-кейсов",
+    titleEn: "Full Bluetooth AVRCP 1.6 + MediaBrowserService Stack for A9 Pro ANC & Smart Cases",
+    summary:
+      "Реализована полная системная архитектура уровня Musicolet для беспроводных наушников A9 Pro ANC и зарядных смарт-кейсов с экраном: экспорт MediaBrowserService, синхронизация очереди Queue + ActiveQueueItemId для AVRCP 1.4–1.6, захват системной медиа-сессии через беззвучный 30-мс PCM-импульс, устранение рассинхрона PlaybackState на Bluetooth A2DP, поддержка scancode 164 / ACTION_UP и живой монитор сигналов гарнитуры в «Настройки → Звук».",
+    summaryEn:
+      "Implemented a full Musicolet-grade Bluetooth architecture for A9 Pro ANC wireless earbuds and LCD smart charging cases: exported MediaBrowserService, synced MediaSession Queue + ActiveQueueItemId for AVRCP 1.4–1.6, 30ms zero-PCM AudioPlayerStateMonitor session claim, Bluetooth A2DP PlaybackState race fix, AVRCP.kl scancode 164 & orphan ACTION_UP support, and live headset signal monitor in 'Settings → Sound'.",
+    changes: [
+      {
+        type: "fix",
+        label: "MediaBrowserService + синхронизация очереди AVRCP 1.4–1.6 (наушники и экран кейса A9 Pro ANC)",
+        text: "MusicService переведён на системный MediaBrowserService с публикацией связанной очереди MediaSession.QueueItem и ActiveQueueItemId, благодаря чему Bluetooth-стек Android / Xiaomi HyperOS (MediaPlayerList / isMetadataSynced) регистрирует Sonora как полноправный адресуемый Bluetooth-плеер наравне с Musicolet.",
+        labelEn: "MediaBrowserService + AVRCP 1.4–1.6 Queue Sync (A9 Pro ANC Buds & Smart Case)",
+        textEn: "Upgraded MusicService to MediaBrowserService with synced MediaSession.QueueItem and ActiveQueueItemId so Android / Xiaomi HyperOS Bluetooth MediaPlayerList registers Sonora as a full addressable/browsable Bluetooth player."
+      },
+      {
+        type: "fix",
+        label: "Устранение рассинхрона PlaybackState при старте Bluetooth A2DP и умный Toggle PLAY/PAUSE",
+        text: "Исправлена гонка при пробуждении Bluetooth A2DP, из-за которой PlaybackState оставался в STATE_PAUSED во время игры музыки, а команды системного диспетчера («android») игнорировались. Добавлен беззвучный 30-мс PCM-захват AudioPlayerStateMonitor, поддержка scancode 164 (AVRCP.kl) и одиночных импульсов ACTION_UP.",
+        labelEn: "Bluetooth A2DP PlaybackState Sync & Smart PLAY/PAUSE Toggle",
+        textEn: "Fixed the Bluetooth A2DP startup race that left PlaybackState stuck on STATE_PAUSED and ignored system-dispatched ('android') PLAY/PAUSE commands; added 30ms silent PCM AudioPlayerStateMonitor session claim, AVRCP.kl scancode 164 mapping, and orphan ACTION_UP handling."
+      },
+      {
+        type: "new",
+        label: "Живой индикатор отклика кнопок наушников и кейса в «Настройки → Звук»",
+        text: "В карточке «Наушники и Bluetooth-аудио» добавлен индикатор входящих сигналов гарнитуры/кейса в реальном времени и быстрая кнопка перехода к системным разрешениям и автозапуску Sonora для Xiaomi HyperOS.",
+        labelEn: "Live Earbud & Smart Case Signal Monitor in 'Settings → Sound'",
+        textEn: "Added a real-time incoming headset/case signal monitor and a one-tap Xiaomi HyperOS permissions & autostart shortcut inside 'Headphones & Bluetooth Audio'."
+      }
+    ]
+  },
+  {
+    version: "1.9.48",
+    code: 238,
+    date: "20 декабря 2026",
+    tag: "Предыдущий релиз",
+    tagType: "prev",
     title: "Исправление жестов TWS Bluetooth-наушников и красная плашка наушников",
     titleEn: "TWS Wireless Headphone Gestures Fix & Crimson Headphone Pill",
     summary:
@@ -41,8 +77,8 @@ window.SONORA_CHANGELOG = [
     version: "1.9.47",
     code: 237,
     date: "17 декабря 2026",
-    tag: "Предыдущий релиз",
-    tagType: "prev",
+    tag: "Стабильная",
+    tagType: "stable",
     title: "Коннект с проводными и беспроводными Bluetooth-наушниками",
     titleEn: "Wired & Wireless Bluetooth Headphone Integration",
     summary:

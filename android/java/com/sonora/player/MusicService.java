@@ -25,13 +25,17 @@ import android.media.AudioAttributes;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFocusRequest;
+import android.media.AudioFormat;
 import android.media.AudioManager;
+import android.media.AudioTrack;
+import android.media.MediaDescription;
 import android.media.MediaMetadata;
 import android.media.MediaPlayer;
 import android.media.PlaybackParams;
 import android.media.audiofx.BassBoost;
 import android.media.audiofx.Equalizer;
 import android.media.audiofx.LoudnessEnhancer;
+import android.media.browse.MediaBrowser;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.net.Uri;
@@ -45,6 +49,7 @@ import android.os.ParcelFileDescriptor;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.service.media.MediaBrowserService;
 import android.util.Base64;
 import android.view.KeyEvent;
 
@@ -54,18 +59,22 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-public class MusicService extends Service {
+public class MusicService extends MediaBrowserService {
 
     private static volatile MusicService activeInstance = null;
+    private static final String MEDIA_ROOT_ID = "sonora_media_root";
 
     public static MusicService getActiveInstance() {
         return activeInstance;
@@ -172,31 +181,44 @@ public class MusicService extends Service {
     private long lastHandledMediaKeyDownTime = -1L;
     private long lastHandledMediaKeyElapsedMs = 0L;
     private int lastHandledMediaKeyCode = -1;
+    private int lastDownObservedCode = -1;
+    private long lastDownObservedElapsedMs = 0L;
+
+    // Bluetooth A2DP / AVRCP real-time session & notification state synchronization
+    private volatile boolean desiredPlaying = false;
+    private long desiredPlayingSinceElapsedMs = 0L;
+    private boolean lastReportedSessionPlaying = false;
+    private boolean lastNotifiedPlayingIcon = false;
+    private long lastSessionStatePushElapsedMs = 0L;
+    private long lastSilentClaimElapsedMs = 0L;
+    private boolean dynamicMediaButtonReceiverRegistered = false;
+
+    // Live headphone / case button diagnostic telemetry (visible in Settings -> Sound)
+    private static volatile String diagLastSignalLabel = "";
+    private static volatile String diagLastSignalSource = "";
+    private static volatile String diagLastSignalTime = "";
+    private static volatile int diagSignalCount = 0;
 
     private final Runnable headsetClickRunnable = new Runnable() {
         @Override
         public void run() {
             int clicks;
-            int singleCode;
             synchronized (MusicService.this) {
                 clicks = headsetClickCount;
-                singleCode = lastHeadsetSingleKeyCode;
                 headsetClickCount = 0;
             }
             if (clicks <= 0) return;
             restorePersistedQueueIfNeeded();
             if (clicks == 1) {
-                if (singleCode == KeyEvent.KEYCODE_MEDIA_PLAY && !isPlaying()) {
-                    resumePlayback();
-                } else if (singleCode == KeyEvent.KEYCODE_MEDIA_PAUSE && isPlaying()) {
-                    pausePlayback();
-                } else {
-                    togglePlayback();
-                }
+                // Always smart-toggle on 1x tap so Bluetooth headsets with inverted AVRCP
+                // PLAY/PAUSE state (like A9 Pro ANC TWS & LCD case) work reliably every time
+                togglePlayback();
             } else if (clicks == 2) {
                 skipToNext(true);
-            } else {
+            } else if (clicks == 3) {
                 skipToPrevTrackDirect();
+            } else {
+                skipByMs(skipStepMs);
             }
         }
     };
@@ -327,7 +349,24 @@ public class MusicService extends Service {
                     pausePlayback();
                     notifyWeb("sleep_triggered");
                 }
-                if (mediaPlayer != null && isPrepared && mediaPlayer.isPlaying()) {
+                long tickNow = SystemClock.elapsedRealtime();
+                boolean actualHwPlaying = isMediaActuallyPlaying();
+                if (desiredPlaying && isPrepared && mediaPlayer != null && !actualHwPlaying && !isTrackGapPending) {
+                    if (desiredPlayingSinceElapsedMs > 0L && (tickNow - desiredPlayingSinceElapsedMs) > 1500L) {
+                        desiredPlaying = false;
+                        updateSessionAndNotification();
+                        notifyWeb("state_changed");
+                    }
+                }
+                boolean effectivePlaying = isPlaying();
+                if (effectivePlaying != lastReportedSessionPlaying
+                        || (effectivePlaying && (tickNow - lastSessionStatePushElapsedMs >= 2000L))) {
+                    updatePlaybackStateOnly();
+                    if ((isForegroundStarted || !queue.isEmpty()) && effectivePlaying != lastNotifiedPlayingIcon) {
+                        publishMediaNotificationSafe();
+                    }
+                }
+                if (mediaPlayer != null && isPrepared && actualHwPlaying) {
                     int pos = (int) getPositionMs();
                     if (abStartMs >= 0 && abEndMs > abStartMs + 500) {
                         if (pos >= abEndMs) {
@@ -378,11 +417,16 @@ public class MusicService extends Service {
         updateMediaSessionMetadata();
         updatePlaybackStateOnly();
         registerSystemVolumeWatchers();
+        if (!queue.isEmpty()) {
+            publishMediaNotificationSafe();
+        }
+        claimSystemMediaButtonSessionAsync();
         mainHandler.postDelayed(tickRunnable, 250);
     }
 
+    @Override
     public MediaSession.Token getSessionToken() {
-        return mediaSession != null ? mediaSession.getSessionToken() : null;
+        return mediaSession != null ? mediaSession.getSessionToken() : super.getSessionToken();
     }
 
     public synchronized void activateMediaSessionForForeground() {
@@ -391,18 +435,101 @@ public class MusicService extends Service {
                 mediaSession.setActive(true);
             } catch (Exception ignored) {}
         }
+        if (queue.isEmpty()) {
+            restoreSavedQueueSnapshotFromPrefs();
+        }
         updateMediaSessionMetadata();
         updatePlaybackStateOnly();
-        // When Sonora is open in foreground with headphones connected and no other external player
-        // is playing audio, acquire media audio focus so Android/HyperOS routes Bluetooth AVRCP
-        // gestures (1x/2x/3x taps on TWS earbuds) straight to Sonora even before pressing Play.
+        if (!queue.isEmpty()) {
+            publishMediaNotificationSafe();
+        }
+        claimSystemMediaButtonSessionAsync();
+    }
+
+    /**
+     * Publishes or refreshes the Notification.MediaStyle card even when paused (Musicolet-style),
+     * so Xiaomi HyperOS MiPlay / Control Center Media Hub & Bluetooth AvrcpTargetService
+     * bind SonoraMediaSession immediately without waiting for manual screen Play.
+     */
+    private void publishMediaNotificationSafe() {
         try {
+            if (currentIndex < 0 || currentIndex >= queue.size()) return;
+            Notification n = buildNotification();
+            if (n == null) return;
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.notify(NOTIF_ID, n);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    /**
+     * Android 8–16 MediaSessionStack ranks mMediaButtonSession strictly by
+     * AudioPlayerStateMonitor.getSortedAudioPlaybackClientUids() (UIDs that actually ran
+     * an active USAGE_MEDIA AudioTrack/MediaPlayer), ignoring requestAudioFocus alone.
+     * Playing 30ms of digital-zero PCM (0.0f gain) registers Sonora's UID at index 0 of
+     * AudioPlayerStateMonitor and releases immediately so Bluetooth A2DP is NOT held open.
+     */
+    public void claimSystemMediaButtonSessionAsync() {
+        long now = SystemClock.elapsedRealtime();
+        synchronized (this) {
+            if (isPlaying()) return;
+            if (now - lastSilentClaimElapsedMs < 2500L) return;
+            lastSilentClaimElapsedMs = now;
+        }
+        try {
+            if (audioManager != null && audioManager.isMusicActive()) {
+                return;
+            }
             if (audioManager != null && focusRequest != null && hasAnyHeadphoneConnected()) {
-                if (isPlaying() || !audioManager.isMusicActive()) {
-                    audioManager.requestAudioFocus(focusRequest);
+                audioManager.requestAudioFocus(focusRequest);
+            }
+        } catch (Throwable ignored) {}
+
+        Thread primer = new Thread(() -> {
+            AudioTrack silentTrack = null;
+            try {
+                int sampleRate = 48000;
+                int frames = (sampleRate * 30) / 1000; // 30ms = 1440 mono 16-bit frames
+                byte[] zeroPcm = new byte[frames * 2];
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build();
+                AudioFormat fmt = new AudioFormat.Builder()
+                        .setSampleRate(sampleRate)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build();
+                silentTrack = new AudioTrack(
+                        attrs,
+                        fmt,
+                        zeroPcm.length,
+                        AudioTrack.MODE_STATIC,
+                        AudioManager.AUDIO_SESSION_ID_GENERATE
+                );
+                silentTrack.write(zeroPcm, 0, zeroPcm.length);
+                silentTrack.setVolume(0.0f);
+                silentTrack.play();
+                Thread.sleep(38L);
+                silentTrack.stop();
+            } catch (Throwable ignored) {
+            } finally {
+                if (silentTrack != null) {
+                    try { silentTrack.release(); } catch (Throwable ignored) {}
                 }
             }
-        } catch (Exception ignored) {}
+            mainHandler.post(() -> {
+                synchronized (MusicService.this) {
+                    if (mediaSession != null) {
+                        try { mediaSession.setActive(true); } catch (Exception ignored) {}
+                    }
+                    updatePlaybackStateOnly();
+                }
+            });
+        }, "SonoraMediaSessionPrimer");
+        primer.setDaemon(true);
+        primer.start();
     }
 
     private synchronized void restoreSavedQueueSnapshotFromPrefs() {
@@ -583,27 +710,64 @@ public class MusicService extends Service {
         nm.createNotificationChannel(ch);
     }
 
-    private boolean isBluetoothOrHeadsetControllerCaller() {
+    private String getControllerCallerPackage() {
         if (mediaSession == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-            return false;
+            return "";
         }
         try {
             String pkg = mediaSession.getCurrentControllerInfo().getPackageName();
-            if (pkg == null) return false;
-            String low = pkg.toLowerCase();
-            return low.contains("bluetooth") || low.contains("avrcp") || low.contains("telecom");
+            return pkg != null ? pkg : "";
         } catch (Throwable ignored) {
-            return false;
+            return "";
         }
+    }
+
+    private boolean isSystemUiShadeCaller(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        String low = pkg.toLowerCase(Locale.US);
+        return low.contains("systemui")
+                || low.contains("miui.notification")
+                || low.contains("launcher");
+    }
+
+    public static void recordHeadsetSignalStatic(Context ctx, String label, String source) {
+        String timeStr = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
+        diagLastSignalLabel = label != null ? label : "";
+        diagLastSignalSource = source != null ? source : "";
+        diagLastSignalTime = timeStr;
+        diagSignalCount++;
+        if (ctx != null) {
+            try {
+                ctx.getSharedPreferences(SonoraWidgetProvider.WIDGET_PREFS, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString("hp_last_sig_label", diagLastSignalLabel)
+                        .putString("hp_last_sig_source", diagLastSignalSource)
+                        .putString("hp_last_sig_time", diagLastSignalTime)
+                        .putInt("hp_sig_count", diagSignalCount)
+                        .apply();
+            } catch (Throwable ignored) {}
+        }
+        MusicService active = activeInstance;
+        if (active != null) {
+            active.mainHandler.post(() -> active.notifyWeb("headset_button_event"));
+        }
+    }
+
+    private void recordHeadsetSignal(String label, String source) {
+        recordHeadsetSignalStatic(getApplicationContext(), label, source);
     }
 
     @SuppressWarnings("deprecation")
     private void initMediaSession() {
         mediaSession = new MediaSession(this, "SonoraMediaSession");
         try {
+            setSessionToken(mediaSession.getSessionToken());
+        } catch (Exception ignored) {}
+        try {
             mediaSession.setFlags(
                     MediaSession.FLAG_HANDLES_MEDIA_BUTTONS
                             | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
+                            | (1 << 2) // FLAG_HANDLES_QUEUE_COMMANDS for AVRCP 1.4-1.6 browsing/case screens
             );
         } catch (Exception ignored) {}
         try {
@@ -623,16 +787,36 @@ public class MusicService extends Service {
             PendingIntent sessionActivityPi = PendingIntent.getActivity(this, 2028, launchIntent, actFlags);
             mediaSession.setSessionActivity(sessionActivityPi);
         } catch (Exception ignored) {}
+
+        ComponentName mbrComponent = new ComponentName(this, MediaButtonIntentReceiver.class);
         try {
-            Intent mbIntent = new Intent(Intent.ACTION_MEDIA_BUTTON);
-            mbIntent.setComponent(new ComponentName(this, MediaButtonIntentReceiver.class));
-            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                piFlags |= PendingIntent.FLAG_MUTABLE;
+                mediaSession.setMediaButtonBroadcastReceiver(mbrComponent);
+            } else {
+                Intent mbIntent = new Intent(Intent.ACTION_MEDIA_BUTTON);
+                mbIntent.setComponent(mbrComponent);
+                PendingIntent mbPi = PendingIntent.getBroadcast(
+                        this, 2027, mbIntent, PendingIntent.FLAG_UPDATE_CURRENT
+                );
+                mediaSession.setMediaButtonReceiver(mbPi);
             }
-            PendingIntent mbPi = PendingIntent.getBroadcast(this, 2027, mbIntent, piFlags);
-            mediaSession.setMediaButtonReceiver(mbPi);
-        } catch (Exception ignored) {}
+        } catch (Throwable t) {
+            try {
+                Intent mbIntent = new Intent(Intent.ACTION_MEDIA_BUTTON);
+                mbIntent.setComponent(mbrComponent);
+                int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    piFlags |= PendingIntent.FLAG_MUTABLE;
+                }
+                PendingIntent mbPi = PendingIntent.getBroadcast(this, 2027, mbIntent, piFlags);
+                mediaSession.setMediaButtonReceiver(mbPi);
+            } catch (Throwable ignored) {}
+        }
+        try {
+            if (audioManager != null) {
+                audioManager.registerMediaButtonEventReceiver(mbrComponent);
+            }
+        } catch (Throwable ignored) {}
 
         mediaSession.setCallback(new MediaSession.Callback() {
             @Override
@@ -647,10 +831,15 @@ public class MusicService extends Service {
                         }
                     } catch (Exception ignored) {}
                     if (ev != null) {
+                        String caller = getControllerCallerPackage();
                         if (!hpButtonsEnabled) {
+                            recordHeadsetSignal(
+                                    describeKeyCodeShort(resolveEffectiveMediaKeyCode(ev)) + " (выкл)",
+                                    caller.isEmpty() ? "AVRCP" : caller
+                            );
                             return true;
                         }
-                        if (dispatchHardwareMediaKeyEvent(ev)) {
+                        if (dispatchHardwareMediaKeyEvent(ev, caller.isEmpty() ? "AVRCP" : caller)) {
                             return true;
                         }
                     }
@@ -659,29 +848,49 @@ public class MusicService extends Service {
             }
 
             @Override
+            public void onPrepare() {
+                restorePersistedQueueIfNeeded();
+                updateSessionAndNotification();
+            }
+
+            @Override
             public void onPlay() {
-                if (isBluetoothOrHeadsetControllerCaller()) {
-                    if (!hpButtonsEnabled) return;
-                    enqueueHeadsetTapGesture(KeyEvent.KEYCODE_MEDIA_PLAY);
+                String caller = getControllerCallerPackage();
+                if (isSystemUiShadeCaller(caller)) {
+                    restorePersistedQueueIfNeeded();
+                    resumePlayback();
                     return;
                 }
-                restorePersistedQueueIfNeeded();
-                resumePlayback();
+                if (!hpButtonsEnabled) {
+                    recordHeadsetSignal("PLAY (выкл)", caller.isEmpty() ? "AVRCP" : caller);
+                    return;
+                }
+                recordHeadsetSignal("AVRCP PLAY", caller.isEmpty() ? "Bluetooth" : caller);
+                enqueueHeadsetTapGesture(KeyEvent.KEYCODE_MEDIA_PLAY);
             }
 
             @Override
             public void onPause() {
-                if (isBluetoothOrHeadsetControllerCaller()) {
-                    if (!hpButtonsEnabled) return;
-                    enqueueHeadsetTapGesture(KeyEvent.KEYCODE_MEDIA_PAUSE);
+                String caller = getControllerCallerPackage();
+                if (isSystemUiShadeCaller(caller)) {
+                    pausePlayback();
                     return;
                 }
-                pausePlayback();
+                if (!hpButtonsEnabled) {
+                    recordHeadsetSignal("PAUSE (выкл)", caller.isEmpty() ? "AVRCP" : caller);
+                    return;
+                }
+                recordHeadsetSignal("AVRCP PAUSE", caller.isEmpty() ? "Bluetooth" : caller);
+                enqueueHeadsetTapGesture(KeyEvent.KEYCODE_MEDIA_PAUSE);
             }
 
             @Override
             public void onSkipToNext() {
-                if (isBluetoothOrHeadsetControllerCaller() && !hpButtonsEnabled) return;
+                String caller = getControllerCallerPackage();
+                if (!isSystemUiShadeCaller(caller)) {
+                    if (!hpButtonsEnabled) return;
+                    recordHeadsetSignal("NEXT ⏭", caller.isEmpty() ? "Bluetooth" : caller);
+                }
                 cancelPendingHeadsetClicks();
                 restorePersistedQueueIfNeeded();
                 skipToNext(true);
@@ -689,14 +898,68 @@ public class MusicService extends Service {
 
             @Override
             public void onSkipToPrevious() {
-                if (isBluetoothOrHeadsetControllerCaller() && !hpButtonsEnabled) return;
+                String caller = getControllerCallerPackage();
+                if (!isSystemUiShadeCaller(caller)) {
+                    if (!hpButtonsEnabled) return;
+                    recordHeadsetSignal("PREV ⏮", caller.isEmpty() ? "Bluetooth" : caller);
+                    cancelPendingHeadsetClicks();
+                    restorePersistedQueueIfNeeded();
+                    skipToPrevTrackDirect();
+                    return;
+                }
                 cancelPendingHeadsetClicks();
                 restorePersistedQueueIfNeeded();
-                if (isBluetoothOrHeadsetControllerCaller()) {
-                    skipToPrevTrackDirect();
-                } else {
-                    skipToPrev();
+                skipToPrev();
+            }
+
+            @Override
+            public void onSkipToQueueItem(long id) {
+                cancelPendingHeadsetClicks();
+                restorePersistedQueueIfNeeded();
+                int idx = (int) id;
+                if (idx >= 0 && idx < queue.size()) {
+                    playIndex(idx);
                 }
+            }
+
+            @Override
+            public void onPlayFromMediaId(String mediaId, Bundle extras) {
+                cancelPendingHeadsetClicks();
+                restorePersistedQueueIfNeeded();
+                if (mediaId != null && !mediaId.isEmpty()) {
+                    synchronized (MusicService.this) {
+                        for (int i = 0; i < queue.size(); i++) {
+                            TrackItem t = queue.get(i);
+                            if (t != null && (mediaId.equals(t.id) || mediaId.equals("track_" + i))) {
+                                playIndex(i);
+                                return;
+                            }
+                        }
+                    }
+                }
+                resumePlayback();
+            }
+
+            @Override
+            public void onPlayFromSearch(String query, Bundle extras) {
+                cancelPendingHeadsetClicks();
+                restorePersistedQueueIfNeeded();
+                if (query != null && !query.trim().isEmpty()) {
+                    String qLow = query.trim().toLowerCase(Locale.ROOT);
+                    synchronized (MusicService.this) {
+                        for (int i = 0; i < queue.size(); i++) {
+                            TrackItem t = queue.get(i);
+                            if (t == null) continue;
+                            String hay = ((t.title != null ? t.title : "") + " "
+                                    + (t.artist != null ? t.artist : "")).toLowerCase(Locale.ROOT);
+                            if (hay.contains(qLow)) {
+                                playIndex(i);
+                                return;
+                            }
+                        }
+                    }
+                }
+                resumePlayback();
             }
 
             @Override
@@ -706,16 +969,24 @@ public class MusicService extends Service {
 
             @Override
             public void onFastForward() {
+                recordHeadsetSignal("FAST_FWD ⏩", "Bluetooth");
                 skipByMs(skipStepMs);
             }
 
             @Override
             public void onRewind() {
+                recordHeadsetSignal("REWIND ⏪", "Bluetooth");
                 skipByMs(-skipStepMs);
             }
 
             @Override
             public void onStop() {
+                String caller = getControllerCallerPackage();
+                if (!isSystemUiShadeCaller(caller)) {
+                    recordHeadsetSignal("STOP ⏹", caller.isEmpty() ? "Bluetooth" : caller);
+                    pausePlayback();
+                    return;
+                }
                 shutdownAndExitApp();
             }
 
@@ -732,7 +1003,7 @@ public class MusicService extends Service {
                     cycleRepeatFromShade();
                 }
             }
-        });
+        }, mainHandler);
         mediaSession.setActive(true);
     }
 
@@ -784,7 +1055,7 @@ public class MusicService extends Service {
                 handleWidgetCommandFromStart(act);
                 return START_STICKY;
             }
-            if (ACTION_MEDIA_BUTTON_WAKE.equals(act)) {
+            if (ACTION_MEDIA_BUTTON_WAKE.equals(act) || Intent.ACTION_MEDIA_BUTTON.equals(act)) {
                 handleMediaButtonWakeIntent(intent);
                 return START_STICKY;
             }
@@ -818,7 +1089,46 @@ public class MusicService extends Service {
 
     @Override
     public IBinder onBind(Intent intent) {
+        if (intent != null && MediaBrowserService.SERVICE_INTERFACE.equals(intent.getAction())) {
+            return super.onBind(intent);
+        }
+        if (Binder.getCallingUid() != android.os.Process.myUid()) {
+            return super.onBind(intent);
+        }
         return binder;
+    }
+
+    @Override
+    public BrowserRoot onGetRoot(String clientPackageName, int clientUid, Bundle rootHints) {
+        Bundle extras = new Bundle();
+        extras.putBoolean("android.media.browse.CONTENT_STYLE_SUPPORTED", true);
+        return new BrowserRoot(MEDIA_ROOT_ID, extras);
+    }
+
+    @Override
+    public void onLoadChildren(String parentId, Result<List<MediaBrowser.MediaItem>> result) {
+        List<MediaBrowser.MediaItem> items = new ArrayList<>();
+        synchronized (this) {
+            if (queue.isEmpty()) {
+                restoreSavedQueueSnapshotFromPrefs();
+            }
+            int limit = Math.min(queue.size(), 100);
+            for (int i = 0; i < limit; i++) {
+                TrackItem t = queue.get(i);
+                if (t == null) continue;
+                String mediaId = (t.id != null && !t.id.isEmpty()) ? t.id : ("track_" + i);
+                String safeTitle = (t.title != null && !t.title.isEmpty()) ? t.title : ("Трек " + (i + 1));
+                String safeArtist = (t.artist != null && !t.artist.isEmpty()) ? t.artist : "Sonora";
+                MediaDescription desc = new MediaDescription.Builder()
+                        .setMediaId(mediaId)
+                        .setTitle(safeTitle)
+                        .setSubtitle(safeArtist)
+                        .setDescription(t.album != null ? t.album : "")
+                        .build();
+                items.add(new MediaBrowser.MediaItem(desc, MediaBrowser.MediaItem.FLAG_PLAYABLE));
+            }
+        }
+        result.sendResult(items);
     }
 
     private final Runnable gapStartRunnable = new Runnable() {
@@ -1047,6 +1357,8 @@ public class MusicService extends Service {
 
         releaseMediaPlayer();
         isPrepared = false;
+        desiredPlaying = autoPlay;
+        desiredPlayingSinceElapsedMs = autoPlay ? SystemClock.elapsedRealtime() : 0L;
 
         try {
             mediaPlayer = new MediaPlayer();
@@ -1099,6 +1411,7 @@ public class MusicService extends Service {
                 } else {
                     persistWidgetPlaybackState(false);
                     updateSessionAndNotification();
+                    publishMediaNotificationSafe();
                     notifyWeb("track_loaded");
                 }
             });
@@ -1131,13 +1444,18 @@ public class MusicService extends Service {
             });
 
             mediaPlayer.setOnErrorListener((mp, what, extra) -> {
+                desiredPlaying = false;
+                desiredPlayingSinceElapsedMs = 0L;
                 isPrepared = false;
+                updatePlaybackStateOnly();
                 notifyWeb("playback_error");
                 return true;
             });
 
             mediaPlayer.prepareAsync();
         } catch (Exception e) {
+            desiredPlaying = false;
+            desiredPlayingSinceElapsedMs = 0L;
             isPrepared = false;
             notifyWeb("playback_error");
         }
@@ -1145,6 +1463,8 @@ public class MusicService extends Service {
 
     private void requestFocusAndStart() {
         if (mediaPlayer == null || !isPrepared) return;
+        desiredPlaying = true;
+        desiredPlayingSinceElapsedMs = SystemClock.elapsedRealtime();
         if (audioManager != null && focusRequest != null) {
             audioManager.requestAudioFocus(focusRequest);
         }
@@ -1156,6 +1476,7 @@ public class MusicService extends Service {
         flushPlaybackStats(true, false);
         startOrUpdateForeground();
         notifyWeb("state_changed");
+        mainHandler.postDelayed(this::updatePlaybackStateOnly, 180L);
     }
 
     private void applyPlaybackSpeed(boolean forcePlay) {
@@ -1248,6 +1569,8 @@ public class MusicService extends Service {
 
     public synchronized void pausePlayback() {
         pausedByZeroVolume = false;
+        desiredPlaying = false;
+        desiredPlayingSinceElapsedMs = 0L;
         cancelTrackGap();
         flushPlaybackStats(true, false);
         if (mediaPlayer != null && isPrepared) {
@@ -1263,6 +1586,7 @@ public class MusicService extends Service {
         unregisterNoisyReceiver();
         persistWidgetPlaybackState(true);
         updateSessionAndNotification();
+        publishMediaNotificationSafe();
         notifyWeb("state_changed");
     }
 
@@ -1435,7 +1759,7 @@ public class MusicService extends Service {
     }
 
     public synchronized boolean isPlaying() {
-        return isTrackGapPending || isMediaActuallyPlaying();
+        return isTrackGapPending || desiredPlaying || isMediaActuallyPlaying();
     }
 
     public synchronized long getPositionMs() {
@@ -1689,11 +2013,12 @@ public class MusicService extends Service {
     private void updateSessionAndNotification() {
         updateMediaSessionMetadata();
         updatePlaybackStateOnly();
-        if (isForegroundStarted) {
-            Notification n = buildNotification();
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null && n != null) nm.notify(NOTIF_ID, n);
+        if (isForegroundStarted || !queue.isEmpty()) {
+            publishMediaNotificationSafe();
         }
+        try {
+            notifyChildrenChanged(MEDIA_ROOT_ID);
+        } catch (Throwable ignored) {}
         persistWidgetPlaybackState();
         SonoraWidgetProvider.updateAllWidgets(getApplicationContext());
     }
@@ -1701,11 +2026,53 @@ public class MusicService extends Service {
     private void updateMediaSessionMetadata() {
         if (mediaSession == null || currentIndex < 0 || currentIndex >= queue.size()) return;
         TrackItem t = queue.get(currentIndex);
+        if (t == null) return;
+        String mediaId = (t.id != null && !t.id.isEmpty()) ? t.id : ("track_" + currentIndex);
+        String safeTitle = (t.title != null && !t.title.isEmpty()) ? t.title : "Sonora";
+        String safeArtist = (t.artist != null && !t.artist.isEmpty()) ? t.artist : "Неизвестный исполнитель";
+        String safeAlbum = (t.album != null) ? t.album : "";
+
+        // Sync MediaSession queue BEFORE setMetadata so AOSP Bluetooth MediaPlayerWrapper.isMetadataSynced()
+        // sees matching QueueItem(queueId == currentIndex, title, subtitle, mediaId) immediately!
+        try {
+            int total = queue.size();
+            int start = Math.max(0, currentIndex - 20);
+            int end = Math.min(total, start + 60);
+            if (end - start < 60 && start > 0) {
+                start = Math.max(0, end - 60);
+            }
+            List<MediaSession.QueueItem> sessionQueue = new ArrayList<>(end - start);
+            for (int i = start; i < end; i++) {
+                TrackItem qi = queue.get(i);
+                if (qi == null) continue;
+                String qMediaId = (qi.id != null && !qi.id.isEmpty()) ? qi.id : ("track_" + i);
+                String qTitle = (qi.title != null && !qi.title.isEmpty()) ? qi.title : "Sonora";
+                String qArtist = (qi.artist != null && !qi.artist.isEmpty()) ? qi.artist : "Неизвестный исполнитель";
+                String qAlbum = (qi.album != null) ? qi.album : "";
+                MediaDescription desc = new MediaDescription.Builder()
+                        .setMediaId(qMediaId)
+                        .setTitle(qTitle)
+                        .setSubtitle(qArtist)
+                        .setDescription(qAlbum)
+                        .build();
+                sessionQueue.add(new MediaSession.QueueItem(desc, (long) i));
+            }
+            mediaSession.setQueueTitle("Sonora");
+            mediaSession.setQueue(sessionQueue);
+        } catch (Throwable ignored) {}
+
         MediaMetadata.Builder mb = new MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, t.title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, t.artist)
-                .putString(MediaMetadata.METADATA_KEY_ALBUM, t.album)
-                .putLong(MediaMetadata.METADATA_KEY_DURATION, getDurationMs());
+                .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, mediaId)
+                .putString(MediaMetadata.METADATA_KEY_TITLE, safeTitle)
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, safeTitle)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, safeArtist)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST, safeArtist)
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, safeArtist)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, safeAlbum)
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION, safeAlbum)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, Math.max(0L, getDurationMs()))
+                .putLong(MediaMetadata.METADATA_KEY_TRACK_NUMBER, (long) (currentIndex + 1))
+                .putLong(MediaMetadata.METADATA_KEY_NUM_TRACKS, (long) queue.size());
 
         Bitmap cover = loadNotificationArt(t);
         if (cover != null) {
@@ -1754,12 +2121,18 @@ public class MusicService extends Service {
     private void updatePlaybackStateOnly() {
         if (mediaSession == null) return;
         boolean playing = isPlaying();
+        lastReportedSessionPlaying = playing;
+        lastSessionStatePushElapsedMs = SystemClock.elapsedRealtime();
         boolean isFav = isCurrentTrackFavorite();
         long actions = PlaybackState.ACTION_PLAY
                 | PlaybackState.ACTION_PAUSE
                 | PlaybackState.ACTION_PLAY_PAUSE
                 | PlaybackState.ACTION_SKIP_TO_NEXT
                 | PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                | PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM
+                | PlaybackState.ACTION_PLAY_FROM_MEDIA_ID
+                | PlaybackState.ACTION_PLAY_FROM_SEARCH
+                | PlaybackState.ACTION_PREPARE
                 | PlaybackState.ACTION_SEEK_TO
                 | PlaybackState.ACTION_FAST_FORWARD
                 | PlaybackState.ACTION_REWIND
@@ -1807,8 +2180,13 @@ public class MusicService extends Service {
                 R.drawable.ic_notif_close
         ).build();
 
+        long activeQueueId = (currentIndex >= 0 && currentIndex < queue.size())
+                ? (long) currentIndex
+                : MediaSession.QueueItem.UNKNOWN_ID;
+
         PlaybackState state = new PlaybackState.Builder()
                 .setActions(actions)
+                .setActiveQueueItemId(activeQueueId)
                 .addCustomAction(favAction)
                 .addCustomAction(shuffleAction)
                 .addCustomAction(repeatAction)
@@ -1874,6 +2252,7 @@ public class MusicService extends Service {
         if (currentIndex < 0 || currentIndex >= queue.size()) return null;
         TrackItem t = queue.get(currentIndex);
         boolean playing = isPlaying();
+        lastNotifiedPlayingIcon = playing;
         boolean isFav = isCurrentTrackFavorite();
 
         Intent openApp = new Intent(this, MainActivity.class);
@@ -2070,9 +2449,39 @@ public class MusicService extends Service {
         }
     }
 
+    private final BroadcastReceiver dynamicMediaButtonReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || !Intent.ACTION_MEDIA_BUTTON.equals(intent.getAction())) return;
+            KeyEvent event = null;
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    event = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent.class);
+                } else {
+                    event = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+                }
+            } catch (Exception ignored) {}
+            if (event != null && dispatchHardwareMediaKeyEvent(event, "Broadcast")) {
+                if (isOrderedBroadcast()) {
+                    try { abortBroadcast(); } catch (Exception ignored) {}
+                }
+            }
+        }
+    };
+
     private void registerSystemVolumeWatchers() {
         if (volumeWatchersRegistered) return;
         lastMusicStreamVolume = getEffectiveMusicStreamVolume();
+        try {
+            IntentFilter mbFilter = new IntentFilter(Intent.ACTION_MEDIA_BUTTON);
+            mbFilter.setPriority(2147483647);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(dynamicMediaButtonReceiver, mbFilter, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(dynamicMediaButtonReceiver, mbFilter);
+            }
+            dynamicMediaButtonReceiverRegistered = true;
+        } catch (Exception ignored) {}
         try {
             IntentFilter vf = new IntentFilter();
             vf.addAction(ACTION_VOLUME_CHANGED);
@@ -2116,6 +2525,12 @@ public class MusicService extends Service {
     private void unregisterSystemVolumeWatchers() {
         if (!volumeWatchersRegistered) return;
         deviceWatcherReady = false;
+        if (dynamicMediaButtonReceiverRegistered) {
+            try {
+                unregisterReceiver(dynamicMediaButtonReceiver);
+            } catch (Exception ignored) {}
+            dynamicMediaButtonReceiverRegistered = false;
+        }
         try {
             unregisterReceiver(systemVolumeReceiver);
         } catch (Exception ignored) {}
@@ -2170,6 +2585,8 @@ public class MusicService extends Service {
     }
 
     private void releaseMediaPlayer() {
+        desiredPlaying = false;
+        desiredPlayingSinceElapsedMs = 0L;
         releaseAudioEffects();
         if (mediaPlayer != null) {
             try {
@@ -2551,7 +2968,7 @@ public class MusicService extends Service {
             }
         } catch (Exception ignored) {}
         if (ev != null) {
-            dispatchHardwareMediaKeyEvent(ev);
+            dispatchHardwareMediaKeyEvent(ev, "WakeIntent");
         }
         if (!isPlaying() && queue.isEmpty()) {
             try { stopForeground(true); } catch (Exception ignored) {}
@@ -2569,29 +2986,93 @@ public class MusicService extends Service {
         mainHandler.post(() -> {
             if (!hpMultiClick) {
                 restorePersistedQueueIfNeeded();
-                if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY && !isPlaying()) {
-                    resumePlayback();
-                } else if (keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE && isPlaying()) {
-                    pausePlayback();
-                } else {
-                    togglePlayback();
-                }
+                togglePlayback();
                 return;
             }
             int curClicks;
             synchronized (MusicService.this) {
-                headsetClickCount = Math.min(3, headsetClickCount + 1);
+                headsetClickCount = Math.min(4, headsetClickCount + 1);
                 lastHeadsetSingleKeyCode = keyCode;
                 curClicks = headsetClickCount;
             }
             mainHandler.removeCallbacks(headsetClickRunnable);
-            if (curClicks >= 3) {
+            if (curClicks >= 4) {
                 mainHandler.post(headsetClickRunnable);
             } else {
-                // 380ms window handles wireless Bluetooth TWS packet jitter cleanly
-                mainHandler.postDelayed(headsetClickRunnable, 380L);
+                // 320ms window balances crisp single-tap response & TWS Bluetooth 2x/3x/4x gestures
+                mainHandler.postDelayed(headsetClickRunnable, 320L);
             }
         });
+    }
+
+    /**
+     * Resolves both standard Android KEYCODE_MEDIA_* codes AND Linux AVRCP.kl / Bluetooth HID
+     * scancodes (e.g. scancode 164 = KEY_PLAYPAUSE which AOSP's AVRCP.kl omits, arriving as
+     * KEYCODE_UNKNOWN = 0 on several MediaTek/Xiaomi/Unisoc Bluetooth stacks).
+     */
+    public static int resolveEffectiveMediaKeyCode(KeyEvent ev) {
+        if (ev == null) return KeyEvent.KEYCODE_UNKNOWN;
+        int code = ev.getKeyCode();
+        if (isSupportedHardwareMediaKey(code)) {
+            return code;
+        }
+        if (code == KeyEvent.KEYCODE_UNKNOWN) {
+            switch (ev.getScanCode()) {
+                case 164: // KEY_PLAYPAUSE
+                    return KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+                case 200: // KEY_PLAYCD
+                case 207: // KEY_PLAY
+                    return KeyEvent.KEYCODE_MEDIA_PLAY;
+                case 201: // KEY_PAUSECD
+                case 119: // KEY_PAUSE
+                    return KeyEvent.KEYCODE_MEDIA_PAUSE;
+                case 163: // KEY_NEXTSONG
+                    return KeyEvent.KEYCODE_MEDIA_NEXT;
+                case 165: // KEY_PREVIOUSSONG
+                    return KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+                case 166: // KEY_STOPCD
+                case 128: // KEY_STOP
+                    return KeyEvent.KEYCODE_MEDIA_STOP;
+                case 168: // KEY_REWIND
+                    return KeyEvent.KEYCODE_MEDIA_REWIND;
+                case 208: // KEY_FASTFORWARD
+                    return KeyEvent.KEYCODE_MEDIA_FAST_FORWARD;
+                case 226: // KEY_MEDIA (Headset Hook)
+                    return KeyEvent.KEYCODE_HEADSETHOOK;
+            }
+        }
+        return code;
+    }
+
+    public static String describeKeyCodeShort(int code) {
+        switch (code) {
+            case KeyEvent.KEYCODE_HEADSETHOOK:
+                return "HEADSET_HOOK (⏯)";
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                return "PLAY_PAUSE (⏯)";
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+                return "MEDIA_PLAY (▶)";
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                return "MEDIA_PAUSE (⏸)";
+            case KeyEvent.KEYCODE_MEDIA_NEXT:
+            case KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD:
+                return "MEDIA_NEXT (⏭)";
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+            case KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD:
+                return "MEDIA_PREV (⏮)";
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+            case KeyEvent.KEYCODE_MEDIA_STEP_FORWARD:
+                return "FAST_FORWARD (⏩)";
+            case KeyEvent.KEYCODE_MEDIA_REWIND:
+            case KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD:
+                return "REWIND (⏪)";
+            case KeyEvent.KEYCODE_MEDIA_STOP:
+                return "MEDIA_STOP (⏹)";
+            case KeyEvent.KEYCODE_MUSIC:
+                return "KEYCODE_MUSIC (🎵)";
+            default:
+                return KeyEvent.keyCodeToString(code);
+        }
     }
 
     public static boolean isSupportedHardwareMediaKey(int code) {
@@ -2601,36 +3082,69 @@ public class MusicService extends Service {
                 || code == KeyEvent.KEYCODE_MEDIA_PAUSE
                 || code == KeyEvent.KEYCODE_MEDIA_NEXT
                 || code == KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                || code == KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD
+                || code == KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD
                 || code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
                 || code == KeyEvent.KEYCODE_MEDIA_REWIND
-                || code == KeyEvent.KEYCODE_MEDIA_STOP;
+                || code == KeyEvent.KEYCODE_MEDIA_STEP_FORWARD
+                || code == KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD
+                || code == KeyEvent.KEYCODE_MEDIA_STOP
+                || code == KeyEvent.KEYCODE_MUSIC;
     }
 
     public boolean dispatchHardwareMediaKeyEvent(KeyEvent ev) {
+        return dispatchHardwareMediaKeyEvent(ev, "Headset");
+    }
+
+    public boolean dispatchHardwareMediaKeyEvent(KeyEvent ev, String sourceTag) {
         if (ev == null) return false;
-        int code = ev.getKeyCode();
+        final int code = resolveEffectiveMediaKeyCode(ev);
         if (!isSupportedHardwareMediaKey(code)) return false;
-        if (!hpButtonsEnabled) return true;
-
-        if (ev.getAction() != KeyEvent.ACTION_DOWN) {
-            return true;
-        }
-        if (ev.getRepeatCount() > 0) {
+        if (!hpButtonsEnabled) {
+            recordHeadsetSignal(describeKeyCodeShort(code) + " (выкл)", sourceTag);
             return true;
         }
 
-        // Deduplicate if both Activity.dispatchKeyEvent and MediaSession deliver the exact same KeyEvent
+        int action = ev.getAction();
         long nowElapsed = SystemClock.elapsedRealtime();
+
+        if (action == KeyEvent.ACTION_DOWN) {
+            if (ev.getRepeatCount() > 0) {
+                return true;
+            }
+            synchronized (this) {
+                lastDownObservedCode = code;
+                lastDownObservedElapsedMs = nowElapsed;
+            }
+        } else if (action == KeyEvent.ACTION_UP) {
+            if ((ev.getFlags() & KeyEvent.FLAG_CANCELED) != 0) {
+                return true;
+            }
+            // If a matching ACTION_DOWN was already handled within 1.5s, ignore normal release.
+            // Otherwise (MIUI/HyperOS voice-assistant hook or Bluetooth HID device that suppresses
+            // ACTION_DOWN and only forwards ACTION_UP on release), process this orphan ACTION_UP!
+            synchronized (this) {
+                if (lastDownObservedCode == code && (nowElapsed - lastDownObservedElapsedMs) < 1500L) {
+                    return true;
+                }
+            }
+        } else {
+            return true;
+        }
+
+        // Deduplicate if Activity.dispatchKeyEvent, BroadcastReceiver, and MediaSession deliver the same event
         long downTime = ev.getDownTime();
         synchronized (this) {
             if ((downTime > 0L && downTime == lastHandledMediaKeyDownTime && code == lastHandledMediaKeyCode)
-                    || (nowElapsed - lastHandledMediaKeyElapsedMs < 55L && code == lastHandledMediaKeyCode)) {
+                    || (nowElapsed - lastHandledMediaKeyElapsedMs < 65L && code == lastHandledMediaKeyCode)) {
                 return true;
             }
             lastHandledMediaKeyDownTime = downTime;
             lastHandledMediaKeyElapsedMs = nowElapsed;
             lastHandledMediaKeyCode = code;
         }
+
+        recordHeadsetSignal(describeKeyCodeShort(code), sourceTag);
 
         mainHandler.post(() -> {
             switch (code) {
@@ -2639,20 +3153,24 @@ public class MusicService extends Service {
                     pausePlayback();
                     break;
                 case KeyEvent.KEYCODE_MEDIA_NEXT:
+                case KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD:
                     cancelPendingHeadsetClicks();
                     restorePersistedQueueIfNeeded();
                     skipToNext(true);
                     break;
                 case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+                case KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD:
                     cancelPendingHeadsetClicks();
                     restorePersistedQueueIfNeeded();
                     skipToPrevTrackDirect();
                     break;
                 case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                case KeyEvent.KEYCODE_MEDIA_STEP_FORWARD:
                     cancelPendingHeadsetClicks();
                     skipByMs(skipStepMs);
                     break;
                 case KeyEvent.KEYCODE_MEDIA_REWIND:
+                case KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD:
                     cancelPendingHeadsetClicks();
                     skipByMs(-skipStepMs);
                     break;
@@ -2660,6 +3178,7 @@ public class MusicService extends Service {
                 case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
                 case KeyEvent.KEYCODE_MEDIA_PLAY:
                 case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                case KeyEvent.KEYCODE_MUSIC:
                     enqueueHeadsetTapGesture(code);
                     break;
             }
@@ -2948,12 +3467,29 @@ public class MusicService extends Service {
             out.put("autoResumeOnConnect", autoResume);
             out.put("headsetButtonsEnabled", buttonsEnabled);
             out.put("multiClickEnabled", multiClick);
+            String sigLbl = !diagLastSignalLabel.isEmpty()
+                    ? diagLastSignalLabel
+                    : sp.getString("hp_last_sig_label", "");
+            String sigSrc = !diagLastSignalSource.isEmpty()
+                    ? diagLastSignalSource
+                    : sp.getString("hp_last_sig_source", "");
+            String sigTime = !diagLastSignalTime.isEmpty()
+                    ? diagLastSignalTime
+                    : sp.getString("hp_last_sig_time", "");
+            int sigCnt = diagSignalCount > 0
+                    ? diagSignalCount
+                    : sp.getInt("hp_sig_count", 0);
+            out.put("lastSignalLabel", sigLbl);
+            out.put("lastSignalSource", sigSrc);
+            out.put("lastSignalTime", sigTime);
+            out.put("signalCount", sigCnt);
         } catch (Exception ignored) {}
 
         return out;
     }
 
     @Override
+    @SuppressWarnings("deprecation")
     public void onDestroy() {
         if (activeInstance == this) {
             activeInstance = null;
@@ -2966,6 +3502,13 @@ public class MusicService extends Service {
         unregisterNoisyReceiver();
         releaseMediaPlayer();
         cleanupSeekableCacheFile();
+        try {
+            if (audioManager != null) {
+                audioManager.unregisterMediaButtonEventReceiver(
+                        new ComponentName(this, MediaButtonIntentReceiver.class)
+                );
+            }
+        } catch (Throwable ignored) {}
         if (mediaSession != null) {
             try {
                 mediaSession.setActive(false);
