@@ -21,6 +21,8 @@ import android.graphics.Color;
 import android.graphics.ImageDecoder;
 import android.media.AudioManager;
 import android.media.MediaScannerConnection;
+import android.media.session.MediaController;
+import android.media.session.MediaSession;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -211,7 +213,7 @@ public class MainActivity extends Activity {
         attachServiceListener(MusicService.getActiveInstance());
 
         handleIncomingIntent(getIntent());
-        webView.loadUrl("https://" + VIRTUAL_HOST + "/index.html?v=237");
+        webView.loadUrl("https://" + VIRTUAL_HOST + "/index.html?v=238");
         requestNotificationPermissionIfNeeded();
     }
 
@@ -356,6 +358,7 @@ public class MainActivity extends Activity {
         MusicService svc = getServiceOrActive();
         if (svc != null) {
             attachServiceListener(svc);
+            bindActivityMediaController(svc);
         }
         if (webView != null && pageLoaded) {
             evalJs("window.onAndroidCheckWidgetSync && window.onAndroidCheckWidgetSync();");
@@ -366,8 +369,25 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void bindActivityMediaController(MusicService svc) {
+        if (svc == null) return;
+        try {
+            MediaSession.Token token = svc.getSessionToken();
+            if (token != null) {
+                setMediaController(new MediaController(MainActivity.this, token));
+            }
+            svc.activateMediaSessionForForeground();
+        } catch (Exception ignored) {}
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event != null && MusicService.isSupportedHardwareMediaKey(event.getKeyCode())) {
+            MusicService svc = getServiceOrActive();
+            if (svc != null && svc.dispatchHardwareMediaKeyEvent(event)) {
+                return true;
+            }
+        }
         boolean handled = super.dispatchKeyEvent(event);
         if (event != null) {
             int code = event.getKeyCode();
@@ -392,6 +412,7 @@ public class MainActivity extends Activity {
 
     private void attachServiceListener(MusicService svc) {
         if (svc == null) return;
+        bindActivityMediaController(svc);
         svc.setListener(eventType -> runOnUiThread(() -> {
             if ("exit_app".equals(eventType)) {
                 try {
@@ -1128,8 +1149,8 @@ public class MainActivity extends Activity {
         public String getPlatformInfo() {
             JSONObject o = new JSONObject();
             try {
-                String vName = "1.9.47";
-                int vCode = 237;
+                String vName = "1.9.48";
+                int vCode = 238;
                 try {
                     PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
                     if (pi.versionName != null && !pi.versionName.isEmpty()) {
@@ -1558,7 +1579,7 @@ public class MainActivity extends Activity {
                         conn.setConnectTimeout(10000);
                         conn.setReadTimeout(15000);
                         conn.setInstanceFollowRedirects(true);
-                        conn.setRequestProperty("User-Agent", "SonoraPlayer/1.9.47");
+                        conn.setRequestProperty("User-Agent", "SonoraPlayer/1.9.48");
                         try {
                             if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
                                 return readAllStreamBytes(conn.getInputStream());

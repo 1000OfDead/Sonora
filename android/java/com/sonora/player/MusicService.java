@@ -10,6 +10,7 @@ import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -167,23 +168,35 @@ public class MusicService extends Service {
     private final Set<Integer> knownHeadphoneDeviceIds = new HashSet<>();
     private boolean deviceWatcherReady = false;
     private int headsetClickCount = 0;
+    private int lastHeadsetSingleKeyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+    private long lastHandledMediaKeyDownTime = -1L;
+    private long lastHandledMediaKeyElapsedMs = 0L;
+    private int lastHandledMediaKeyCode = -1;
 
     private final Runnable headsetClickRunnable = new Runnable() {
         @Override
         public void run() {
             int clicks;
+            int singleCode;
             synchronized (MusicService.this) {
                 clicks = headsetClickCount;
+                singleCode = lastHeadsetSingleKeyCode;
                 headsetClickCount = 0;
             }
             if (clicks <= 0) return;
             restorePersistedQueueIfNeeded();
             if (clicks == 1) {
-                togglePlayback();
+                if (singleCode == KeyEvent.KEYCODE_MEDIA_PLAY && !isPlaying()) {
+                    resumePlayback();
+                } else if (singleCode == KeyEvent.KEYCODE_MEDIA_PAUSE && isPlaying()) {
+                    pausePlayback();
+                } else {
+                    togglePlayback();
+                }
             } else if (clicks == 2) {
                 skipToNext(true);
             } else {
-                skipToPrev();
+                skipToPrevTrackDirect();
             }
         }
     };
@@ -221,6 +234,7 @@ public class MusicService extends Service {
             }
             if (!deviceWatcherReady) return;
             if (newlyConnectedHeadphone) {
+                activateMediaSessionForForeground();
                 mainHandler.removeCallbacks(autoResumeHeadphoneRunnable);
                 if (hpAutoResume && !isPlaying()) {
                     mainHandler.postDelayed(autoResumeHeadphoneRunnable, 350L);
@@ -359,10 +373,36 @@ public class MusicService extends Service {
         loadWidgetModesFromPrefs();
         restoreSavedQueueSnapshotFromPrefs();
         createNotificationChannel();
-        initMediaSession();
         initAudioFocus();
+        initMediaSession();
+        updateMediaSessionMetadata();
+        updatePlaybackStateOnly();
         registerSystemVolumeWatchers();
         mainHandler.postDelayed(tickRunnable, 250);
+    }
+
+    public MediaSession.Token getSessionToken() {
+        return mediaSession != null ? mediaSession.getSessionToken() : null;
+    }
+
+    public synchronized void activateMediaSessionForForeground() {
+        if (mediaSession != null) {
+            try {
+                mediaSession.setActive(true);
+            } catch (Exception ignored) {}
+        }
+        updateMediaSessionMetadata();
+        updatePlaybackStateOnly();
+        // When Sonora is open in foreground with headphones connected and no other external player
+        // is playing audio, acquire media audio focus so Android/HyperOS routes Bluetooth AVRCP
+        // gestures (1x/2x/3x taps on TWS earbuds) straight to Sonora even before pressing Play.
+        try {
+            if (audioManager != null && focusRequest != null && hasAnyHeadphoneConnected()) {
+                if (isPlaying() || !audioManager.isMusicActive()) {
+                    audioManager.requestAudioFocus(focusRequest);
+                }
+            }
+        } catch (Exception ignored) {}
     }
 
     private synchronized void restoreSavedQueueSnapshotFromPrefs() {
@@ -543,11 +583,49 @@ public class MusicService extends Service {
         nm.createNotificationChannel(ch);
     }
 
+    private boolean isBluetoothOrHeadsetControllerCaller() {
+        if (mediaSession == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return false;
+        }
+        try {
+            String pkg = mediaSession.getCurrentControllerInfo().getPackageName();
+            if (pkg == null) return false;
+            String low = pkg.toLowerCase();
+            return low.contains("bluetooth") || low.contains("avrcp") || low.contains("telecom");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
     private void initMediaSession() {
         mediaSession = new MediaSession(this, "SonoraMediaSession");
         try {
+            mediaSession.setFlags(
+                    MediaSession.FLAG_HANDLES_MEDIA_BUTTONS
+                            | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
+            );
+        } catch (Exception ignored) {}
+        try {
+            AudioAttributes sessionAttrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build();
+            mediaSession.setPlaybackToLocal(sessionAttrs);
+        } catch (Exception ignored) {}
+        try {
+            Intent launchIntent = new Intent(this, MainActivity.class);
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int actFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                actFlags |= PendingIntent.FLAG_IMMUTABLE;
+            }
+            PendingIntent sessionActivityPi = PendingIntent.getActivity(this, 2028, launchIntent, actFlags);
+            mediaSession.setSessionActivity(sessionActivityPi);
+        } catch (Exception ignored) {}
+        try {
             Intent mbIntent = new Intent(Intent.ACTION_MEDIA_BUTTON);
-            mbIntent.setClass(this, MediaButtonIntentReceiver.class);
+            mbIntent.setComponent(new ComponentName(this, MediaButtonIntentReceiver.class));
             int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 piFlags |= PendingIntent.FLAG_MUTABLE;
@@ -582,25 +660,43 @@ public class MusicService extends Service {
 
             @Override
             public void onPlay() {
+                if (isBluetoothOrHeadsetControllerCaller()) {
+                    if (!hpButtonsEnabled) return;
+                    enqueueHeadsetTapGesture(KeyEvent.KEYCODE_MEDIA_PLAY);
+                    return;
+                }
                 restorePersistedQueueIfNeeded();
                 resumePlayback();
             }
 
             @Override
             public void onPause() {
+                if (isBluetoothOrHeadsetControllerCaller()) {
+                    if (!hpButtonsEnabled) return;
+                    enqueueHeadsetTapGesture(KeyEvent.KEYCODE_MEDIA_PAUSE);
+                    return;
+                }
                 pausePlayback();
             }
 
             @Override
             public void onSkipToNext() {
+                if (isBluetoothOrHeadsetControllerCaller() && !hpButtonsEnabled) return;
+                cancelPendingHeadsetClicks();
                 restorePersistedQueueIfNeeded();
                 skipToNext(true);
             }
 
             @Override
             public void onSkipToPrevious() {
+                if (isBluetoothOrHeadsetControllerCaller() && !hpButtonsEnabled) return;
+                cancelPendingHeadsetClicks();
                 restorePersistedQueueIfNeeded();
-                skipToPrev();
+                if (isBluetoothOrHeadsetControllerCaller()) {
+                    skipToPrevTrackDirect();
+                } else {
+                    skipToPrev();
+                }
             }
 
             @Override
@@ -1215,6 +1311,12 @@ public class MusicService extends Service {
             seekToMs(0);
             return;
         }
+        skipToPrevTrackDirect();
+    }
+
+    public synchronized void skipToPrevTrackDirect() {
+        cancelTrackGap();
+        if (queue.isEmpty()) return;
         pendingColdResumePosMs = 0L;
         lastKnownPositionMs = 0L;
         if (currentIndex - 1 >= 0) {
@@ -2458,11 +2560,42 @@ public class MusicService extends Service {
         }
     }
 
-    public boolean dispatchHardwareMediaKeyEvent(KeyEvent ev) {
-        if (ev == null) return false;
-        if (!hpButtonsEnabled) return true;
-        int code = ev.getKeyCode();
-        boolean isMediaKey = (code == KeyEvent.KEYCODE_HEADSETHOOK
+    private synchronized void cancelPendingHeadsetClicks() {
+        headsetClickCount = 0;
+        mainHandler.removeCallbacks(headsetClickRunnable);
+    }
+
+    public void enqueueHeadsetTapGesture(final int keyCode) {
+        mainHandler.post(() -> {
+            if (!hpMultiClick) {
+                restorePersistedQueueIfNeeded();
+                if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY && !isPlaying()) {
+                    resumePlayback();
+                } else if (keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE && isPlaying()) {
+                    pausePlayback();
+                } else {
+                    togglePlayback();
+                }
+                return;
+            }
+            int curClicks;
+            synchronized (MusicService.this) {
+                headsetClickCount = Math.min(3, headsetClickCount + 1);
+                lastHeadsetSingleKeyCode = keyCode;
+                curClicks = headsetClickCount;
+            }
+            mainHandler.removeCallbacks(headsetClickRunnable);
+            if (curClicks >= 3) {
+                mainHandler.post(headsetClickRunnable);
+            } else {
+                // 380ms window handles wireless Bluetooth TWS packet jitter cleanly
+                mainHandler.postDelayed(headsetClickRunnable, 380L);
+            }
+        });
+    }
+
+    public static boolean isSupportedHardwareMediaKey(int code) {
+        return code == KeyEvent.KEYCODE_HEADSETHOOK
                 || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
                 || code == KeyEvent.KEYCODE_MEDIA_PLAY
                 || code == KeyEvent.KEYCODE_MEDIA_PAUSE
@@ -2470,8 +2603,14 @@ public class MusicService extends Service {
                 || code == KeyEvent.KEYCODE_MEDIA_PREVIOUS
                 || code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
                 || code == KeyEvent.KEYCODE_MEDIA_REWIND
-                || code == KeyEvent.KEYCODE_MEDIA_STOP);
-        if (!isMediaKey) return false;
+                || code == KeyEvent.KEYCODE_MEDIA_STOP;
+    }
+
+    public boolean dispatchHardwareMediaKeyEvent(KeyEvent ev) {
+        if (ev == null) return false;
+        int code = ev.getKeyCode();
+        if (!isSupportedHardwareMediaKey(code)) return false;
+        if (!hpButtonsEnabled) return true;
 
         if (ev.getAction() != KeyEvent.ACTION_DOWN) {
             return true;
@@ -2480,48 +2619,48 @@ public class MusicService extends Service {
             return true;
         }
 
+        // Deduplicate if both Activity.dispatchKeyEvent and MediaSession deliver the exact same KeyEvent
+        long nowElapsed = SystemClock.elapsedRealtime();
+        long downTime = ev.getDownTime();
+        synchronized (this) {
+            if ((downTime > 0L && downTime == lastHandledMediaKeyDownTime && code == lastHandledMediaKeyCode)
+                    || (nowElapsed - lastHandledMediaKeyElapsedMs < 55L && code == lastHandledMediaKeyCode)) {
+                return true;
+            }
+            lastHandledMediaKeyDownTime = downTime;
+            lastHandledMediaKeyElapsedMs = nowElapsed;
+            lastHandledMediaKeyCode = code;
+        }
+
         mainHandler.post(() -> {
             switch (code) {
-                case KeyEvent.KEYCODE_MEDIA_PLAY:
-                    restorePersistedQueueIfNeeded();
-                    resumePlayback();
-                    break;
-                case KeyEvent.KEYCODE_MEDIA_PAUSE:
                 case KeyEvent.KEYCODE_MEDIA_STOP:
+                    cancelPendingHeadsetClicks();
                     pausePlayback();
                     break;
                 case KeyEvent.KEYCODE_MEDIA_NEXT:
+                    cancelPendingHeadsetClicks();
                     restorePersistedQueueIfNeeded();
                     skipToNext(true);
                     break;
                 case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+                    cancelPendingHeadsetClicks();
                     restorePersistedQueueIfNeeded();
-                    skipToPrev();
+                    skipToPrevTrackDirect();
                     break;
                 case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                    cancelPendingHeadsetClicks();
                     skipByMs(skipStepMs);
                     break;
                 case KeyEvent.KEYCODE_MEDIA_REWIND:
+                    cancelPendingHeadsetClicks();
                     skipByMs(-skipStepMs);
                     break;
                 case KeyEvent.KEYCODE_HEADSETHOOK:
                 case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-                    if (!hpMultiClick) {
-                        restorePersistedQueueIfNeeded();
-                        togglePlayback();
-                    } else {
-                        int curClicks;
-                        synchronized (MusicService.this) {
-                            headsetClickCount = Math.min(3, headsetClickCount + 1);
-                            curClicks = headsetClickCount;
-                        }
-                        mainHandler.removeCallbacks(headsetClickRunnable);
-                        if (curClicks >= 3) {
-                            mainHandler.post(headsetClickRunnable);
-                        } else {
-                            mainHandler.postDelayed(headsetClickRunnable, 320L);
-                        }
-                    }
+                case KeyEvent.KEYCODE_MEDIA_PLAY:
+                case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                    enqueueHeadsetTapGesture(code);
                     break;
             }
         });

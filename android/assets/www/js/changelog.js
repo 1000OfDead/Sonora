@@ -2,18 +2,47 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "1.9.47";
-window.SONORA_BUILD_NUMBER = 237;
-window.SONORA_REAL_BUILD_COUNT = 68;
-window.SONORA_RELEASE_DATE = "17.12.2026";
+window.SONORA_APP_VERSION = "1.9.48";
+window.SONORA_BUILD_NUMBER = 238;
+window.SONORA_REAL_BUILD_COUNT = 69;
+window.SONORA_RELEASE_DATE = "20.12.2026";
 
 window.SONORA_CHANGELOG = [
+  {
+    version: "1.9.48",
+    code: 238,
+    date: "20 декабря 2026",
+    tag: "Актуальный релиз",
+    tagType: "current",
+    title: "Исправление жестов TWS Bluetooth-наушников и красная плашка наушников",
+    titleEn: "TWS Wireless Headphone Gestures Fix & Crimson Headphone Pill",
+    summary:
+      "Исправлена работа сенсорных жестов беспроводных наушников (A9 pro ANC, TWS, Bluetooth AVRCP) на Xiaomi HyperOS и Android 12–15 (1× / 2× / 3× и прямое переключение треков), а плашка активных наушников на экране плеера перенесена вплотную к «SONORA OFFLINE» и оформлена в едином красном стиле.",
+    summaryEn:
+      "Fixed wireless TWS earbud gestures (A9 pro ANC, Bluetooth AVRCP) on Xiaomi HyperOS and Android 12–15 (1× / 2× / 3× & direct track skips), and moved the active headphone pill right next to 'SONORA OFFLINE' in matching crimson styling.",
+    changes: [
+      {
+        type: "fix",
+        label: "Надёжные жесты беспроводных наушников (Bluetooth AVRCP / TWS)",
+        text: "Добавлена привязка MediaController к окну приложения, перехват аппаратных медиа-клавиш до WebView, флаги AVRCP и единый детектор 1× / 2× / 3× касаний для импульсов PLAY / PAUSE / PLAY_PAUSE / HEADSETHOOK и прямых команд Bluetooth.",
+        labelEn: "Reliable Wireless TWS Gestures (Bluetooth AVRCP)",
+        textEn: "Bound Activity MediaController, intercepted hardware media keys before WebView, enabled AVRCP session flags, and unified 1× / 2× / 3× multi-tap detection across PLAY / PAUSE / PLAY_PAUSE / HEADSETHOOK and direct Bluetooth controller events."
+      },
+      {
+        type: "improved",
+        label: "Перенос и красное оформление плашки наушников на экране плеера",
+        text: "Плашка подключённых наушников перемещена влево рядом с капсулой «SONORA OFFLINE» и оформлена в едином тёмно-рубиновом цвете со светящейся красной векторной иконкой наушников.",
+        labelEn: "Repositioned Crimson Headphone Pill Next to 'SONORA OFFLINE'",
+        textEn: "Moved the connected headphone pill right beside 'SONORA OFFLINE' on the left with matching dark-crimson glass border and glowing red vector headphone icon."
+      }
+    ]
+  },
   {
     version: "1.9.47",
     code: 237,
     date: "17 декабря 2026",
-    tag: "Актуальный релиз",
-    tagType: "current",
+    tag: "Предыдущий релиз",
+    tagType: "prev",
     title: "Коннект с проводными и беспроводными Bluetooth-наушниками",
     titleEn: "Wired & Wireless Bluetooth Headphone Integration",
     summary:
@@ -48,8 +77,8 @@ window.SONORA_CHANGELOG = [
     version: "1.9.46",
     code: 236,
     date: "17 декабря 2026",
-    tag: "Предыдущий релиз",
-    tagType: "prev",
+    tag: "Стабильный",
+    tagType: "stable",
     title: "Белый и чёрный списки папок в разделе «Файлы»",
     titleEn: "Folder Whitelist & Blacklist Filter in 'Files'",
     summary:

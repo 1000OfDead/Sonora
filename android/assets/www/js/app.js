@@ -2272,10 +2272,15 @@
     if (!badge) return;
     const out = getAudioOutputInfo();
     if (out.activeType === "bluetooth" || out.activeType === "wired") {
-      const icon = out.activeType === "bluetooth" ? "🎧" : "🔌";
+      const svgIcon =
+        out.activeType === "wired"
+          ? `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>`
+          : `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></svg>`;
       badge.style.display = "inline-flex";
       badge.classList.toggle("is-wired", out.activeType === "wired");
-      badge.textContent = `${icon} ${out.activeName}`;
+      badge.innerHTML = `<span class="np-dev-icon" aria-hidden="true">${svgIcon}</span><span class="np-dev-name">${escapeHtml(
+        out.activeName
+      )}</span>`;
       badge.title = `${out.activeName} (${out.activeKindLabel})`;
     } else {
       badge.style.display = "none";
@@ -5268,8 +5273,25 @@
   }
 
   // ==================== MULTI-SOURCE PRE-LISTENING CONTROLLER (NATIVE ANDROID + WEB) ====================
-  const scPreviewAudio = new Audio();
-  scPreviewAudio.preload = "auto";
+  const scPreviewAudio = window.SonoraAndroid
+    ? {
+        paused: true,
+        preload: "none",
+        currentTime: 0,
+        duration: 0,
+        src: "",
+        pause() {},
+        play() {
+          return Promise.resolve();
+        },
+        load() {},
+        removeAttribute() {},
+        addEventListener() {}
+      }
+    : new Audio();
+  if (!window.SonoraAndroid) {
+    scPreviewAudio.preload = "auto";
+  }
   let scPreviewScrubbing = false;
   let scPreviewPausedByZeroVol = false;
   let scSuggestDebounce = null;
@@ -14235,7 +14257,7 @@
         );
       });
     } else if (type === "aboutUs") {
-      const appVer = window.SONORA_APP_VERSION || "1.9.47";
+      const appVer = window.SONORA_APP_VERSION || "1.9.48";
       const buildNum =
         window.SONORA_REAL_BUILD_COUNT ||
         (Array.isArray(window.SONORA_CHANGELOG) ? window.SONORA_CHANGELOG.length : 64);
