@@ -1,15 +1,20 @@
 package com.sonora.player;
 
+import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.content.res.AssetFileDescriptor;
 import android.database.ContentObserver;
@@ -40,6 +45,7 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Base64;
+import android.view.KeyEvent;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -50,9 +56,11 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class MusicService extends Service {
 
@@ -69,6 +77,7 @@ public class MusicService extends Service {
     public static final String ACTION_NOTIF_SHUFFLE = "com.sonora.player.ACTION_NOTIF_SHUFFLE";
     public static final String ACTION_NOTIF_REPEAT = "com.sonora.player.ACTION_NOTIF_REPEAT";
     public static final String ACTION_EXIT_APP = "com.sonora.player.ACTION_EXIT_APP";
+    public static final String ACTION_MEDIA_BUTTON_WAKE = "com.sonora.player.ACTION_MEDIA_BUTTON_WAKE";
 
     private static final String CHANNEL_ID = "sonora_playback_channel";
     private static final int NOTIF_ID = 2026;
@@ -150,15 +159,110 @@ public class MusicService extends Service {
     private boolean pausedByZeroVolume = false;
     private boolean volumeWatchersRegistered = false;
 
-    private final AudioDeviceCallback audioDeviceCallback = new AudioDeviceCallback() {
+    // Wired (Jack 3.5mm / USB-C) & Wireless (Bluetooth A2DP / TWS / BLE Audio) headphone state
+    private boolean hpAutoPause = true;
+    private boolean hpAutoResume = false;
+    private boolean hpButtonsEnabled = true;
+    private boolean hpMultiClick = true;
+    private final Set<Integer> knownHeadphoneDeviceIds = new HashSet<>();
+    private boolean deviceWatcherReady = false;
+    private int headsetClickCount = 0;
+
+    private final Runnable headsetClickRunnable = new Runnable() {
         @Override
-        public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
-            if (removedDevices != null && removedDevices.length > 0) {
-                synchronized (MusicService.this) {
-                    // Prevent auto-resume on speaker if headphones/Bluetooth disconnected while paused at 0
-                    pausedByZeroVolume = false;
+        public void run() {
+            int clicks;
+            synchronized (MusicService.this) {
+                clicks = headsetClickCount;
+                headsetClickCount = 0;
+            }
+            if (clicks <= 0) return;
+            restorePersistedQueueIfNeeded();
+            if (clicks == 1) {
+                togglePlayback();
+            } else if (clicks == 2) {
+                skipToNext(true);
+            } else {
+                skipToPrev();
+            }
+        }
+    };
+
+    private final Runnable autoResumeHeadphoneRunnable = new Runnable() {
+        @Override
+        public void run() {
+            synchronized (MusicService.this) {
+                if (!hpAutoResume || isPlaying() || !hasAnyHeadphoneConnected()) {
+                    return;
+                }
+                if (restorePersistedQueueIfNeeded() && !queue.isEmpty()) {
+                    resumePlaybackWithSoftFade();
+                    notifyWeb("headphone_connected_resumed");
                 }
             }
+        }
+    };
+
+    private final AudioDeviceCallback audioDeviceCallback = new AudioDeviceCallback() {
+        @Override
+        public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
+            if (addedDevices == null || addedDevices.length == 0) return;
+            boolean newlyConnectedHeadphone = false;
+            synchronized (MusicService.this) {
+                for (AudioDeviceInfo dev : addedDevices) {
+                    if (dev == null || !dev.isSink()) continue;
+                    if (isHeadphoneOutputDevice(dev)) {
+                        boolean wasNew = knownHeadphoneDeviceIds.add(dev.getId());
+                        if (wasNew && deviceWatcherReady) {
+                            newlyConnectedHeadphone = true;
+                        }
+                    }
+                }
+            }
+            if (!deviceWatcherReady) return;
+            if (newlyConnectedHeadphone) {
+                mainHandler.removeCallbacks(autoResumeHeadphoneRunnable);
+                if (hpAutoResume && !isPlaying()) {
+                    mainHandler.postDelayed(autoResumeHeadphoneRunnable, 350L);
+                } else {
+                    notifyWeb("headphone_connected");
+                }
+            }
+            notifyWeb("audio_devices_changed");
+        }
+
+        @Override
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+            if (removedDevices == null || removedDevices.length == 0) return;
+            boolean removedHeadphone = false;
+            synchronized (MusicService.this) {
+                // Prevent auto-resume on speaker if headphones/Bluetooth disconnected while paused at 0
+                pausedByZeroVolume = false;
+                for (AudioDeviceInfo dev : removedDevices) {
+                    if (dev == null) continue;
+                    if (knownHeadphoneDeviceIds.remove(dev.getId()) || isHeadphoneOutputDevice(dev)) {
+                        removedHeadphone = true;
+                    }
+                }
+            }
+            mainHandler.removeCallbacks(autoResumeHeadphoneRunnable);
+            if (removedHeadphone) {
+                if (hpAutoPause && isPlaying()) {
+                    pausePlayback();
+                    notifyWeb("headphone_disconnected_paused");
+                } else {
+                    notifyWeb("headphone_disconnected");
+                }
+            }
+            notifyWeb("audio_devices_changed");
+        }
+    };
+
+    private final BroadcastReceiver headphoneRouteReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            mainHandler.postDelayed(() -> notifyWeb("audio_devices_changed"), 180L);
         }
     };
 
@@ -188,7 +292,12 @@ public class MusicService extends Service {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
-                pausePlayback();
+                mainHandler.removeCallbacks(autoResumeHeadphoneRunnable);
+                if (hpAutoPause && isPlaying()) {
+                    pausePlayback();
+                    notifyWeb("headphone_disconnected_paused");
+                }
+                notifyWeb("audio_devices_changed");
             }
         }
     };
@@ -436,9 +545,44 @@ public class MusicService extends Service {
 
     private void initMediaSession() {
         mediaSession = new MediaSession(this, "SonoraMediaSession");
+        try {
+            Intent mbIntent = new Intent(Intent.ACTION_MEDIA_BUTTON);
+            mbIntent.setClass(this, MediaButtonIntentReceiver.class);
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                piFlags |= PendingIntent.FLAG_MUTABLE;
+            }
+            PendingIntent mbPi = PendingIntent.getBroadcast(this, 2027, mbIntent, piFlags);
+            mediaSession.setMediaButtonReceiver(mbPi);
+        } catch (Exception ignored) {}
+
         mediaSession.setCallback(new MediaSession.Callback() {
             @Override
+            public boolean onMediaButtonEvent(Intent mediaButtonIntent) {
+                if (mediaButtonIntent != null) {
+                    KeyEvent ev = null;
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            ev = mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent.class);
+                        } else {
+                            ev = mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+                        }
+                    } catch (Exception ignored) {}
+                    if (ev != null) {
+                        if (!hpButtonsEnabled) {
+                            return true;
+                        }
+                        if (dispatchHardwareMediaKeyEvent(ev)) {
+                            return true;
+                        }
+                    }
+                }
+                return super.onMediaButtonEvent(mediaButtonIntent);
+            }
+
+            @Override
             public void onPlay() {
+                restorePersistedQueueIfNeeded();
                 resumePlayback();
             }
 
@@ -449,11 +593,13 @@ public class MusicService extends Service {
 
             @Override
             public void onSkipToNext() {
+                restorePersistedQueueIfNeeded();
                 skipToNext(true);
             }
 
             @Override
             public void onSkipToPrevious() {
+                restorePersistedQueueIfNeeded();
                 skipToPrev();
             }
 
@@ -540,6 +686,10 @@ public class MusicService extends Service {
             String act = intent.getAction();
             if (act.startsWith("com.sonora.player.WIDGET_")) {
                 handleWidgetCommandFromStart(act);
+                return START_STICKY;
+            }
+            if (ACTION_MEDIA_BUTTON_WAKE.equals(act)) {
+                handleMediaButtonWakeIntent(intent);
                 return START_STICKY;
             }
             switch (act) {
@@ -1282,6 +1432,7 @@ public class MusicService extends Service {
             o.put("stopAtTrackEnd", stopAtTrackEnd);
             o.put("abStartMs", abStartMs);
             o.put("abEndMs", abEndMs);
+            o.put("audioOutput", getAudioOutputStateJson());
         } catch (Exception ignored) {}
         return o;
     }
@@ -1839,7 +1990,22 @@ public class MusicService extends Service {
         } catch (Exception ignored) {}
         try {
             if (audioManager != null) {
+                seedKnownHeadphoneDevices();
+                deviceWatcherReady = false;
                 audioManager.registerAudioDeviceCallback(audioDeviceCallback, mainHandler);
+                mainHandler.post(() -> deviceWatcherReady = true);
+            }
+        } catch (Exception ignored) {}
+        try {
+            IntentFilter hf = new IntentFilter();
+            hf.addAction(Intent.ACTION_HEADSET_PLUG);
+            hf.addAction("android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED");
+            hf.addAction("android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED");
+            hf.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(headphoneRouteReceiver, hf, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(headphoneRouteReceiver, hf);
             }
         } catch (Exception ignored) {}
         volumeWatchersRegistered = true;
@@ -1847,8 +2013,12 @@ public class MusicService extends Service {
 
     private void unregisterSystemVolumeWatchers() {
         if (!volumeWatchersRegistered) return;
+        deviceWatcherReady = false;
         try {
             unregisterReceiver(systemVolumeReceiver);
+        } catch (Exception ignored) {}
+        try {
+            unregisterReceiver(headphoneRouteReceiver);
         } catch (Exception ignored) {}
         try {
             getContentResolver().unregisterContentObserver(systemVolumeObserver);
@@ -1958,6 +2128,10 @@ public class MusicService extends Service {
             }
             this.isQueueShuffled = sp.getBoolean("isShuffled", false);
             this.skipStepMs = Math.max(3, Math.min(120, sp.getInt("skipStepSec", 15))) * 1000;
+            this.hpAutoPause = sp.getBoolean("hp_auto_pause", true);
+            this.hpAutoResume = sp.getBoolean("hp_auto_resume", false);
+            this.hpButtonsEnabled = sp.getBoolean("hp_buttons_enabled", true);
+            this.hpMultiClick = sp.getBoolean("hp_multi_click", true);
             String rawPre = sp.getString("preShuffleIdsJson", "");
             if (rawPre != null && !rawPre.isEmpty()) {
                 JSONArray arr = new JSONArray(rawPre);
@@ -2219,6 +2393,425 @@ public class MusicService extends Service {
         persistWidgetQueueSnapshot();
         updateSessionAndNotification();
         notifyWeb("widget_shuffle_changed");
+    }
+
+    public synchronized void setHeadphonePrefs(
+            boolean autoPause,
+            boolean autoResume,
+            boolean buttonsEnabled,
+            boolean multiClick
+    ) {
+        this.hpAutoPause = autoPause;
+        this.hpAutoResume = autoResume;
+        this.hpButtonsEnabled = buttonsEnabled;
+        this.hpMultiClick = multiClick;
+        try {
+            getSharedPreferences(SonoraWidgetProvider.WIDGET_PREFS, MODE_PRIVATE)
+                    .edit()
+                    .putBoolean("hp_auto_pause", autoPause)
+                    .putBoolean("hp_auto_resume", autoResume)
+                    .putBoolean("hp_buttons_enabled", buttonsEnabled)
+                    .putBoolean("hp_multi_click", multiClick)
+                    .apply();
+        } catch (Exception ignored) {}
+        notifyWeb("audio_devices_changed");
+    }
+
+    private void handleMediaButtonWakeIntent(Intent intent) {
+        synchronized (this) {
+            restorePersistedQueueIfNeeded();
+            if (!isForegroundStarted) {
+                Notification n = buildNotification();
+                if (n == null) {
+                    n = new Notification.Builder(this, CHANNEL_ID)
+                            .setSmallIcon(R.drawable.ic_stat_music)
+                            .setContentTitle("Sonora")
+                            .setContentText("Управление с гарнитуры")
+                            .setVisibility(Notification.VISIBILITY_PUBLIC)
+                            .build();
+                }
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                    } else {
+                        startForeground(NOTIF_ID, n);
+                    }
+                    isForegroundStarted = true;
+                } catch (Exception ignored) {}
+            }
+        }
+        KeyEvent ev = null;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ev = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent.class);
+            } else {
+                ev = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+            }
+        } catch (Exception ignored) {}
+        if (ev != null) {
+            dispatchHardwareMediaKeyEvent(ev);
+        }
+        if (!isPlaying() && queue.isEmpty()) {
+            try { stopForeground(true); } catch (Exception ignored) {}
+            isForegroundStarted = false;
+            stopSelf();
+        }
+    }
+
+    public boolean dispatchHardwareMediaKeyEvent(KeyEvent ev) {
+        if (ev == null) return false;
+        if (!hpButtonsEnabled) return true;
+        int code = ev.getKeyCode();
+        boolean isMediaKey = (code == KeyEvent.KEYCODE_HEADSETHOOK
+                || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                || code == KeyEvent.KEYCODE_MEDIA_PLAY
+                || code == KeyEvent.KEYCODE_MEDIA_PAUSE
+                || code == KeyEvent.KEYCODE_MEDIA_NEXT
+                || code == KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                || code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+                || code == KeyEvent.KEYCODE_MEDIA_REWIND
+                || code == KeyEvent.KEYCODE_MEDIA_STOP);
+        if (!isMediaKey) return false;
+
+        if (ev.getAction() != KeyEvent.ACTION_DOWN) {
+            return true;
+        }
+        if (ev.getRepeatCount() > 0) {
+            return true;
+        }
+
+        mainHandler.post(() -> {
+            switch (code) {
+                case KeyEvent.KEYCODE_MEDIA_PLAY:
+                    restorePersistedQueueIfNeeded();
+                    resumePlayback();
+                    break;
+                case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                case KeyEvent.KEYCODE_MEDIA_STOP:
+                    pausePlayback();
+                    break;
+                case KeyEvent.KEYCODE_MEDIA_NEXT:
+                    restorePersistedQueueIfNeeded();
+                    skipToNext(true);
+                    break;
+                case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+                    restorePersistedQueueIfNeeded();
+                    skipToPrev();
+                    break;
+                case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                    skipByMs(skipStepMs);
+                    break;
+                case KeyEvent.KEYCODE_MEDIA_REWIND:
+                    skipByMs(-skipStepMs);
+                    break;
+                case KeyEvent.KEYCODE_HEADSETHOOK:
+                case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                    if (!hpMultiClick) {
+                        restorePersistedQueueIfNeeded();
+                        togglePlayback();
+                    } else {
+                        int curClicks;
+                        synchronized (MusicService.this) {
+                            headsetClickCount = Math.min(3, headsetClickCount + 1);
+                            curClicks = headsetClickCount;
+                        }
+                        mainHandler.removeCallbacks(headsetClickRunnable);
+                        if (curClicks >= 3) {
+                            mainHandler.post(headsetClickRunnable);
+                        } else {
+                            mainHandler.postDelayed(headsetClickRunnable, 320L);
+                        }
+                    }
+                    break;
+            }
+        });
+        return true;
+    }
+
+    private synchronized void seedKnownHeadphoneDevices() {
+        knownHeadphoneDeviceIds.clear();
+        if (audioManager == null) return;
+        try {
+            AudioDeviceInfo[] outs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+            if (outs != null) {
+                for (AudioDeviceInfo dev : outs) {
+                    if (dev != null && dev.isSink() && isHeadphoneOutputDevice(dev)) {
+                        knownHeadphoneDeviceIds.add(dev.getId());
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private synchronized boolean hasAnyHeadphoneConnected() {
+        if (audioManager == null) return false;
+        try {
+            AudioDeviceInfo[] outs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+            if (outs != null) {
+                for (AudioDeviceInfo dev : outs) {
+                    if (dev != null && dev.isSink() && isHeadphoneOutputDevice(dev)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    public static boolean isWiredOutputType(int type) {
+        return type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                || type == AudioDeviceInfo.TYPE_USB_HEADSET
+                || type == AudioDeviceInfo.TYPE_USB_DEVICE
+                || type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+                || type == AudioDeviceInfo.TYPE_LINE_ANALOG
+                || type == AudioDeviceInfo.TYPE_LINE_DIGITAL
+                || type == AudioDeviceInfo.TYPE_AUX_LINE;
+    }
+
+    public static boolean isBluetoothOutputType(int type) {
+        return type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                || type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                || type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+                || type == AudioDeviceInfo.TYPE_BLE_BROADCAST
+                || type == AudioDeviceInfo.TYPE_HEARING_AID;
+    }
+
+    public static boolean isHeadphoneOutputDevice(AudioDeviceInfo dev) {
+        if (dev == null) return false;
+        int type = dev.getType();
+        return isWiredOutputType(type) || isBluetoothOutputType(type);
+    }
+
+    private static boolean isGenericPhoneModelName(String raw) {
+        if (raw == null) return true;
+        String s = raw.trim();
+        if (s.isEmpty()) return true;
+        return s.equalsIgnoreCase(Build.MODEL)
+                || s.equalsIgnoreCase(Build.DEVICE)
+                || s.equalsIgnoreCase(Build.PRODUCT)
+                || s.equalsIgnoreCase(Build.MANUFACTURER + " " + Build.MODEL)
+                || s.equalsIgnoreCase("Phone")
+                || s.equalsIgnoreCase("Android");
+    }
+
+    private static String resolveCleanDeviceLabel(
+            AudioDeviceInfo dev,
+            Map<String, String> btAliasesByAddr,
+            boolean isEn
+    ) {
+        int type = dev.getType();
+        String prod = "";
+        try {
+            CharSequence cs = dev.getProductName();
+            if (cs != null) prod = cs.toString().trim();
+        } catch (Exception ignored) {}
+
+        if (isBluetoothOutputType(type) && btAliasesByAddr != null && !btAliasesByAddr.isEmpty()) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    String addr = dev.getAddress();
+                    if (addr != null && btAliasesByAddr.containsKey(addr.toUpperCase())) {
+                        String alias = btAliasesByAddr.get(addr.toUpperCase());
+                        if (alias != null && !alias.trim().isEmpty()) {
+                            return alias.trim();
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+
+        if (!isGenericPhoneModelName(prod)) {
+            return prod;
+        }
+
+        switch (type) {
+            case AudioDeviceInfo.TYPE_WIRED_HEADSET:
+                return isEn ? "Wired Headset (3.5mm)" : "Проводная гарнитура (3.5 мм)";
+            case AudioDeviceInfo.TYPE_WIRED_HEADPHONES:
+                return isEn ? "Wired Headphones (3.5mm)" : "Проводные наушники (3.5 мм)";
+            case AudioDeviceInfo.TYPE_USB_HEADSET:
+            case AudioDeviceInfo.TYPE_USB_DEVICE:
+            case AudioDeviceInfo.TYPE_USB_ACCESSORY:
+                return isEn ? "USB-C Headphones / DAC" : "Наушники USB-C / ЦАП";
+            case AudioDeviceInfo.TYPE_LINE_ANALOG:
+            case AudioDeviceInfo.TYPE_LINE_DIGITAL:
+            case AudioDeviceInfo.TYPE_AUX_LINE:
+                return isEn ? "AUX / Line Out" : "Линейный выход (AUX)";
+            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:
+                return isEn ? "Bluetooth Headphones" : "Bluetooth-наушники";
+            case AudioDeviceInfo.TYPE_BLE_HEADSET:
+            case AudioDeviceInfo.TYPE_BLE_SPEAKER:
+            case AudioDeviceInfo.TYPE_BLE_BROADCAST:
+                return isEn ? "Bluetooth LE Audio" : "Наушники Bluetooth LE";
+            case AudioDeviceInfo.TYPE_HEARING_AID:
+                return isEn ? "Wireless Hearing Aid" : "Беспроводной аудиомодуль";
+            default:
+                return isEn ? "Phone Speaker" : "Динамик телефона";
+        }
+    }
+
+    public synchronized JSONObject getAudioOutputStateJson() {
+        return buildAudioOutputStateJson(getApplicationContext(), audioManager);
+    }
+
+    public static JSONObject buildAudioOutputStateJson(Context context, AudioManager am) {
+        JSONObject out = new JSONObject();
+        if (context == null) return out;
+        SharedPreferences sp = context.getSharedPreferences(
+                SonoraWidgetProvider.WIDGET_PREFS,
+                Context.MODE_PRIVATE
+        );
+        boolean isEn = "en".equalsIgnoreCase(sp.getString("app_lang", "ru"));
+        boolean autoPause = sp.getBoolean("hp_auto_pause", true);
+        boolean autoResume = sp.getBoolean("hp_auto_resume", false);
+        boolean buttonsEnabled = sp.getBoolean("hp_buttons_enabled", true);
+        boolean multiClick = sp.getBoolean("hp_multi_click", true);
+
+        boolean btPermGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                || context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                == PackageManager.PERMISSION_GRANTED;
+        boolean btAdapterEnabled = false;
+        Map<String, String> btAliasesByAddr = new HashMap<>();
+
+        try {
+            BluetoothManager bm = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
+            BluetoothAdapter adapter = bm != null ? bm.getAdapter() : BluetoothAdapter.getDefaultAdapter();
+            if (adapter != null) {
+                btAdapterEnabled = adapter.isEnabled();
+                if (btPermGranted && btAdapterEnabled) {
+                    Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+                    if (bonded != null) {
+                        for (BluetoothDevice bd : bonded) {
+                            if (bd == null) continue;
+                            String addr = bd.getAddress();
+                            String label = null;
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                try { label = bd.getAlias(); } catch (Throwable ignored) {}
+                            }
+                            if (label == null || label.trim().isEmpty()) {
+                                label = bd.getName();
+                            }
+                            if (addr != null && label != null && !label.trim().isEmpty()) {
+                                btAliasesByAddr.put(addr.toUpperCase(), label.trim());
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        boolean wiredConnected = false;
+        String wiredName = "";
+        String wiredSubtype = "";
+        boolean btConnected = false;
+        String btName = "";
+        String btSubtype = "";
+        JSONArray devicesArr = new JSONArray();
+
+        try {
+            if (am == null) {
+                am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            }
+            if (am != null) {
+                AudioDeviceInfo[] outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+                if (outs != null) {
+                    Set<String> seenKeys = new HashSet<>();
+                    for (AudioDeviceInfo dev : outs) {
+                        if (dev == null || !dev.isSink()) continue;
+                        int t = dev.getType();
+                        String category;
+                        String subtype;
+                        if (isBluetoothOutputType(t)) {
+                            category = "bluetooth";
+                            subtype = (t == AudioDeviceInfo.TYPE_BLE_HEADSET
+                                    || t == AudioDeviceInfo.TYPE_BLE_SPEAKER
+                                    || t == AudioDeviceInfo.TYPE_BLE_BROADCAST)
+                                    ? "ble_audio" : "a2dp";
+                        } else if (isWiredOutputType(t)) {
+                            category = "wired";
+                            subtype = (t == AudioDeviceInfo.TYPE_USB_HEADSET
+                                    || t == AudioDeviceInfo.TYPE_USB_DEVICE
+                                    || t == AudioDeviceInfo.TYPE_USB_ACCESSORY)
+                                    ? "usb" : "jack";
+                        } else if (t == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+                            category = "speaker";
+                            subtype = "builtin";
+                        } else {
+                            continue;
+                        }
+
+                        String label = resolveCleanDeviceLabel(dev, btAliasesByAddr, isEn);
+                        String dedupKey = category + ":" + label;
+                        if (!seenKeys.add(dedupKey)) continue;
+
+                        if ("bluetooth".equals(category) && !btConnected) {
+                            btConnected = true;
+                            btName = label;
+                            btSubtype = subtype;
+                        } else if ("wired".equals(category) && !wiredConnected) {
+                            wiredConnected = true;
+                            wiredName = label;
+                            wiredSubtype = subtype;
+                        }
+
+                        JSONObject dObj = new JSONObject();
+                        dObj.put("id", dev.getId());
+                        dObj.put("type", category);
+                        dObj.put("subtype", subtype);
+                        dObj.put("name", label);
+                        devicesArr.put(dObj);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+
+        String activeType;
+        String activeName;
+        String activeKindLabel;
+        if (btConnected) {
+            activeType = "bluetooth";
+            activeName = btName;
+            activeKindLabel = "ble_audio".equals(btSubtype) ? "Bluetooth LE Audio" : "Bluetooth A2DP";
+        } else if (wiredConnected) {
+            activeType = "wired";
+            activeName = wiredName;
+            activeKindLabel = "usb".equals(wiredSubtype)
+                    ? (isEn ? "USB-C Digital Audio" : "Цифровой USB-C")
+                    : (isEn ? "Wired 3.5mm / AUX" : "Проводной 3.5 мм");
+        } else {
+            activeType = "speaker";
+            activeName = isEn ? "Phone Speaker" : "Динамик телефона";
+            activeKindLabel = isEn ? "Built-in Output" : "Встроенный динамик";
+        }
+
+        try {
+            for (int i = 0; i < devicesArr.length(); i++) {
+                JSONObject d = devicesArr.optJSONObject(i);
+                if (d != null) {
+                    boolean isAct = activeType.equals(d.optString("type"))
+                            && activeName.equals(d.optString("name"));
+                    d.put("active", isAct);
+                }
+            }
+            out.put("activeType", activeType);
+            out.put("activeName", activeName);
+            out.put("activeKindLabel", activeKindLabel);
+            out.put("wiredConnected", wiredConnected);
+            out.put("wiredName", wiredName);
+            out.put("bluetoothConnected", btConnected);
+            out.put("bluetoothName", btName);
+            out.put("btPermissionGranted", btPermGranted);
+            out.put("btNeedsRuntimePerm", Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !btPermGranted);
+            out.put("btEnabled", btAdapterEnabled);
+            out.put("devices", devicesArr);
+            out.put("autoPauseOnDisconnect", autoPause);
+            out.put("autoResumeOnConnect", autoResume);
+            out.put("headsetButtonsEnabled", buttonsEnabled);
+            out.put("multiClickEnabled", multiClick);
+        } catch (Exception ignored) {}
+
+        return out;
     }
 
     @Override

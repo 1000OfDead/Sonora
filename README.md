@@ -7,7 +7,7 @@
 **Sonora** — быстрый, настраиваемый музыкальный плеер для Android с нативным звуковым движком, 5-полосным эквалайзером, кастомными темами (до 4 цветов + свои обои и пресеты), виджетом рабочего стола (`3×1`, `4×1`, `4×2`), синхронизированными текстами песен (`LRC`) и встроенным инструментом извлечения аудио из собственных видеороликов.
 
 - **Автор проекта:** **Lord of damn** ([`@1000OfDead`](https://github.com/1000OfDead))
-- **Скачать актуальный APK:** [**Перейти к последнему релизу (`Sonora-v1.9.46.apk`) →**](https://github.com/1000OfDead/Sonora/releases/latest)
+- **Скачать актуальный APK:** [**Перейти к последнему релизу (`Sonora-v1.9.47.apk`) →**](https://github.com/1000OfDead/Sonora/releases/latest)
 
 ---
 
@@ -29,7 +29,7 @@
 
 - `android/` — нативное Android-приложение (`Java`, `API 26–34`):
   - `android/AndroidManifest.xml` — манифест приложения, разрешения, сервисы и `<activity-alias>` переключаемых иконок;
-  - `android/java/com/sonora/player/` — нативное ядро (`MainActivity`, `MusicService`, `OnlineAudioManager`, `MediaScanner`, `SonoraWidgetProvider`, `VideoAudioExtractor`, `AppUpdateManager`, `UpdateFileProvider`, `TrackItem`);
+  - `android/java/com/sonora/player/` — нативное ядро (`MainActivity`, `MusicService`, `MediaButtonIntentReceiver`, `OnlineAudioManager`, `MediaScanner`, `SonoraWidgetProvider`, `VideoAudioExtractor`, `AppUpdateManager`, `UpdateFileProvider`, `TrackItem`);
   - `android/res/` — ресурсы Android, векторные иконки уведомлений, адаптивные иконки рабочего стола и макеты виджетов (`3×1`, `4×1`, `4×2`);
   - `android/assets/www/` — интерфейс плеера, звуковой и визуальный движок, темы, локализация (`RU` / `EN`) и журнал версий (`index.html`, `css/styles.css`, `js/app.js`, `js/audio.js`, `js/themes.js`, `js/i18n.js`, `js/changelog.js`).
 - `build-apk.sh` — автономный скрипт сборки APK (`aapt2` → `javac` → `d8` → `zipalign` → `apksigner` `v2 + v3`) без тяжёлой зависимости от Gradle.

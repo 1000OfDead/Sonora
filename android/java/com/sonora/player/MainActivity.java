@@ -73,6 +73,7 @@ public class MainActivity extends Activity {
 
     private static final int REQ_PERM_AUDIO = 101;
     private static final int REQ_PERM_NOTIF = 102;
+    private static final int REQ_PERM_BT_CONNECT = 103;
     private static final int REQ_PICK_FILES = 201;
     private static final int REQ_PICK_FOLDER = 202;
     private static final int REQ_MOVE_TO_FOLDER = 203;
@@ -210,7 +211,7 @@ public class MainActivity extends Activity {
         attachServiceListener(MusicService.getActiveInstance());
 
         handleIncomingIntent(getIntent());
-        webView.loadUrl("https://" + VIRTUAL_HOST + "/index.html?v=236");
+        webView.loadUrl("https://" + VIRTUAL_HOST + "/index.html?v=237");
         requestNotificationPermissionIfNeeded();
     }
 
@@ -784,6 +785,16 @@ public class MainActivity extends Activity {
                 evalJs("window.onAndroidPermissionDenied && window.onAndroidPermissionDenied("
                         + (permanentlyDenied ? "true" : "false") + ");");
             }
+        } else if (requestCode == REQ_PERM_BT_CONNECT) {
+            MusicService svc = getServiceOrActive();
+            if (webView != null && pageLoaded) {
+                if (svc != null) {
+                    String st = svc.getStateJson().toString();
+                    evalJs("window.onAndroidServiceEvent && window.onAndroidServiceEvent('audio_devices_changed', " + st + ");");
+                } else {
+                    evalJs("window.onAndroidServiceEvent && window.onAndroidServiceEvent('audio_devices_changed', null);");
+                }
+            }
         }
     }
 
@@ -1117,8 +1128,8 @@ public class MainActivity extends Activity {
         public String getPlatformInfo() {
             JSONObject o = new JSONObject();
             try {
-                String vName = "1.9.46";
-                int vCode = 236;
+                String vName = "1.9.47";
+                int vCode = 237;
                 try {
                     PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
                     if (pi.versionName != null && !pi.versionName.isEmpty()) {
@@ -1547,7 +1558,7 @@ public class MainActivity extends Activity {
                         conn.setConnectTimeout(10000);
                         conn.setReadTimeout(15000);
                         conn.setInstanceFollowRedirects(true);
-                        conn.setRequestProperty("User-Agent", "SonoraPlayer/1.9.46");
+                        conn.setRequestProperty("User-Agent", "SonoraPlayer/1.9.47");
                         try {
                             if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
                                 return readAllStreamBytes(conn.getInputStream());
@@ -2303,6 +2314,118 @@ public class MainActivity extends Activity {
                     svc.refreshNotificationOnly();
                 }
             } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public String getAudioOutputState() {
+            try {
+                MusicService svc = getServiceOrActive();
+                if (svc != null) {
+                    return svc.getAudioOutputStateJson().toString();
+                }
+                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                return MusicService.buildAudioOutputStateJson(getApplicationContext(), am).toString();
+            } catch (Exception e) {
+                return "{}";
+            }
+        }
+
+        @JavascriptInterface
+        public void setHeadphonePrefs(
+                boolean autoPause,
+                boolean autoResume,
+                boolean buttonsEnabled,
+                boolean multiClick
+        ) {
+            try {
+                getSharedPreferences(SonoraWidgetProvider.WIDGET_PREFS, Context.MODE_PRIVATE)
+                        .edit()
+                        .putBoolean("hp_auto_pause", autoPause)
+                        .putBoolean("hp_auto_resume", autoResume)
+                        .putBoolean("hp_buttons_enabled", buttonsEnabled)
+                        .putBoolean("hp_multi_click", multiClick)
+                        .apply();
+                MusicService svc = getServiceOrActive();
+                if (svc != null) {
+                    svc.setHeadphonePrefs(autoPause, autoResume, buttonsEnabled, multiClick);
+                }
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public void openSystemAudioOutputSwitcher() {
+            runOnUiThread(() -> {
+                // 1. Try Android 11+ Media Output Slice Panel (opens sleek overlay right over Sonora)
+                String[] panelActions = new String[]{
+                        "com.android.settings.panel.action.MEDIA_OUTPUT",
+                        "android.settings.panel.action.VOLUME"
+                };
+                for (String act : panelActions) {
+                    try {
+                        Intent panel = new Intent(act);
+                        panel.putExtra("com.android.settings.panel.extra.PACKAGE_NAME", getPackageName());
+                        panel.putExtra("android.provider.extra.PACKAGE_NAME", getPackageName());
+                        startActivity(panel);
+                        return;
+                    } catch (Exception ignored) {}
+                }
+                // 2. Fallback: show system STREAM_MUSIC volume HUD (has output switcher button on MIUI/OneUI/ColorOS)
+                try {
+                    AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                    if (am != null) {
+                        am.adjustStreamVolume(
+                                AudioManager.STREAM_MUSIC,
+                                AudioManager.ADJUST_SAME,
+                                AudioManager.FLAG_SHOW_UI
+                        );
+                        return;
+                    }
+                } catch (Exception ignored) {}
+                // 3. Final fallback: Sound settings
+                try {
+                    Intent snd = new Intent(Settings.ACTION_SOUND_SETTINGS);
+                    snd.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(snd);
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public void openBluetoothSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent bt = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
+                    bt.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(bt);
+                } catch (Exception e) {
+                    Toast.makeText(
+                            MainActivity.this,
+                            tr("Не удалось открыть настройки Bluetooth", "Could not open Bluetooth settings"),
+                            Toast.LENGTH_SHORT
+                    ).show();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void requestBluetoothConnectPermission() {
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                            != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(
+                                new String[]{Manifest.permission.BLUETOOTH_CONNECT},
+                                REQ_PERM_BT_CONNECT
+                        );
+                        return;
+                    }
+                }
+                Toast.makeText(
+                        MainActivity.this,
+                        tr("Доступ к Bluetooth уже предоставлен", "Bluetooth access already granted"),
+                        Toast.LENGTH_SHORT
+                ).show();
+            });
         }
 
         @JavascriptInterface

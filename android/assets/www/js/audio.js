@@ -33,6 +33,13 @@ class SonoraAudioEngine {
     this.abEndMs = -1;
     this._seekLockUntil = 0;
     this._seekLockTargetMs = 0;
+    this.audioOutput = null;
+    this.headphonePrefs = {
+      autoPause: true,
+      autoResume: false,
+      buttonsEnabled: true,
+      multiClick: true
+    };
 
     // Web Audio fallback objects
     this.audioEl = null;
@@ -45,8 +52,10 @@ class SonoraAudioEngine {
 
     if (this.isAndroid) {
       this._initAndroidBridge();
+      this.refreshAudioOutputState();
     } else {
       this._initWebAudio();
+      this._initWebHeadphoneSupport();
     }
 
     this._startTicker();
@@ -90,7 +99,8 @@ class SonoraAudioEngine {
       sleepRemainingSec,
       stopAtTrackEnd: this.stopAtTrackEnd,
       abStartMs: this.abStartMs,
-      abEndMs: this.abEndMs
+      abEndMs: this.abEndMs,
+      audioOutput: this.audioOutput
     };
   }
 
@@ -115,6 +125,8 @@ class SonoraAudioEngine {
         }
       } else if (state) {
         this._syncFromAndroidState(state);
+      } else if (eventType === "audio_devices_changed") {
+        this.refreshAudioOutputState();
       }
       this.emit(eventType || "android_event");
     };
@@ -285,6 +297,9 @@ class SonoraAudioEngine {
     }
     if (typeof st.shuffled === "boolean") {
       this.widgetShuffled = st.shuffled;
+    }
+    if (st.audioOutput && typeof st.audioOutput === "object") {
+      this.audioOutput = st.audioOutput;
     }
     if (Array.isArray(st.queueIds) && st.queueIds.length > 0) {
       this.widgetQueueIds = st.queueIds;
@@ -864,6 +879,142 @@ class SonoraAudioEngine {
       window.SonoraAndroid.setTrackGapMs(val);
     }
     this.emit("settings_changed");
+  }
+
+  setHeadphonePrefs(autoPause, autoResume, buttonsEnabled, multiClick) {
+    this.headphonePrefs = {
+      autoPause: autoPause !== false,
+      autoResume: !!autoResume,
+      buttonsEnabled: buttonsEnabled !== false,
+      multiClick: multiClick !== false
+    };
+    if (this.isAndroid && window.SonoraAndroid && window.SonoraAndroid.setHeadphonePrefs) {
+      window.SonoraAndroid.setHeadphonePrefs(
+        this.headphonePrefs.autoPause,
+        this.headphonePrefs.autoResume,
+        this.headphonePrefs.buttonsEnabled,
+        this.headphonePrefs.multiClick
+      );
+      this.refreshAudioOutputState();
+    } else if (this.audioOutput) {
+      this.audioOutput.autoPauseOnDisconnect = this.headphonePrefs.autoPause;
+      this.audioOutput.autoResumeOnConnect = this.headphonePrefs.autoResume;
+      this.audioOutput.headsetButtonsEnabled = this.headphonePrefs.buttonsEnabled;
+      this.audioOutput.multiClickEnabled = this.headphonePrefs.multiClick;
+    }
+    this.emit("audio_devices_changed");
+  }
+
+  refreshAudioOutputState() {
+    if (this.isAndroid && window.SonoraAndroid && window.SonoraAndroid.getAudioOutputState) {
+      try {
+        const raw = window.SonoraAndroid.getAudioOutputState();
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === "object" && parsed.activeType) {
+            this.audioOutput = parsed;
+            return parsed;
+          }
+        }
+      } catch (_) {}
+    }
+    return this.audioOutput;
+  }
+
+  _initWebHeadphoneSupport() {
+    this.audioOutput = {
+      activeType: "speaker",
+      activeName: "Системный аудиовыход",
+      activeKindLabel: "Браузер / ОС",
+      wiredConnected: false,
+      wiredName: "",
+      bluetoothConnected: false,
+      bluetoothName: "",
+      btPermissionGranted: true,
+      btNeedsRuntimePerm: false,
+      btEnabled: true,
+      devices: [
+        { id: 1, type: "speaker", subtype: "builtin", name: "Системный аудиовыход", active: true }
+      ],
+      autoPauseOnDisconnect: true,
+      autoResumeOnConnect: false,
+      headsetButtonsEnabled: true,
+      multiClickEnabled: true
+    };
+
+    if ("mediaSession" in navigator) {
+      const guard = (fn) => () => {
+        if (this.headphonePrefs.buttonsEnabled) fn();
+      };
+      try { navigator.mediaSession.setActionHandler("play", guard(() => this.play())); } catch (_) {}
+      try { navigator.mediaSession.setActionHandler("pause", guard(() => this.pause())); } catch (_) {}
+      try { navigator.mediaSession.setActionHandler("nexttrack", guard(() => this.next(true))); } catch (_) {}
+      try { navigator.mediaSession.setActionHandler("previoustrack", guard(() => this.prev())); } catch (_) {}
+      try {
+        navigator.mediaSession.setActionHandler("seekbackward", guard((d) => {
+          this.skipSeconds(-((d && d.seekOffset) || this.skipStepSec || 15));
+        }));
+      } catch (_) {}
+      try {
+        navigator.mediaSession.setActionHandler("seekforward", guard((d) => {
+          this.skipSeconds((d && d.seekOffset) || this.skipStepSec || 15);
+        }));
+      } catch (_) {}
+      try {
+        navigator.mediaSession.setActionHandler("seekto", guard((d) => {
+          if (d && typeof d.seekTime === "number") this.seekTo(d.seekTime * 1000);
+        }));
+      } catch (_) {}
+    }
+
+    if (navigator.mediaDevices && typeof navigator.mediaDevices.enumerateDevices === "function") {
+      const probeOutputs = async (isChangeEvent) => {
+        try {
+          const list = await navigator.mediaDevices.enumerateDevices();
+          const outs = list.filter((d) => d.kind === "audiooutput");
+          let bt = null;
+          let wired = null;
+          for (const d of outs) {
+            const lbl = (d.label || "").trim();
+            if (!lbl) continue;
+            if (/airpods|buds|bluetooth|wireless|wh-|wf-|jbl|marshall|tws|bose|anker|soundcore/i.test(lbl)) {
+              if (!bt) bt = lbl;
+            } else if (/headphone|headset|usb|dac|наушник|гарнитур|jack|line/i.test(lbl)) {
+              if (!wired) wired = lbl;
+            }
+          }
+          const prevHadHp = !!(this.audioOutput && (this.audioOutput.bluetoothConnected || this.audioOutput.wiredConnected));
+          const nowHasHp = !!(bt || wired);
+          this.audioOutput = {
+            ...this.audioOutput,
+            activeType: bt ? "bluetooth" : wired ? "wired" : "speaker",
+            activeName: bt || wired || "Системный аудиовыход",
+            activeKindLabel: bt ? "Bluetooth Audio" : wired ? "Проводные / USB" : "Браузер / ОС",
+            wiredConnected: !!wired,
+            wiredName: wired || "",
+            bluetoothConnected: !!bt,
+            bluetoothName: bt || ""
+          };
+          if (isChangeEvent) {
+            if (prevHadHp && !nowHasHp && this.headphonePrefs.autoPause && this.playing) {
+              this.pause();
+              this.emit("headphone_disconnected_paused");
+              return;
+            }
+            if (!prevHadHp && nowHasHp && this.headphonePrefs.autoResume && !this.playing && this.queue.length > 0) {
+              this.play();
+              this.emit("headphone_connected_resumed");
+              return;
+            }
+            this.emit("audio_devices_changed");
+          }
+        } catch (_) {}
+      };
+      probeOutputs(false);
+      try {
+        navigator.mediaDevices.addEventListener("devicechange", () => probeOutputs(true));
+      } catch (_) {}
+    }
   }
 
   setSpeed(spd) {

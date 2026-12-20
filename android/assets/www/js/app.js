@@ -60,6 +60,10 @@
     folderFilterMode: "off", // off | blacklist | whitelist
     folderBlacklist: [],
     folderWhitelist: [],
+    headphoneAutoPause: true,
+    headphoneAutoResume: false,
+    headphoneButtonsEnabled: true,
+    headphoneMultiClick: true,
     language: "ru"
   };
 
@@ -80,6 +84,19 @@
   }
   if (!Array.isArray(mergedPrefs.folderBlacklist)) mergedPrefs.folderBlacklist = [];
   if (!Array.isArray(mergedPrefs.folderWhitelist)) mergedPrefs.folderWhitelist = [];
+  mergedPrefs.headphoneAutoPause =
+    typeof mergedPrefs.headphoneAutoPause === "boolean"
+      ? mergedPrefs.headphoneAutoPause
+      : true;
+  mergedPrefs.headphoneAutoResume = !!mergedPrefs.headphoneAutoResume;
+  mergedPrefs.headphoneButtonsEnabled =
+    typeof mergedPrefs.headphoneButtonsEnabled === "boolean"
+      ? mergedPrefs.headphoneButtonsEnabled
+      : true;
+  mergedPrefs.headphoneMultiClick =
+    typeof mergedPrefs.headphoneMultiClick === "boolean"
+      ? mergedPrefs.headphoneMultiClick
+      : true;
   if (window.SonoraI18n && typeof window.SonoraI18n.setLanguage === "function") {
     window.SonoraI18n.setLanguage(mergedPrefs.language);
   }
@@ -2215,6 +2232,57 @@
   }
   window.__sonoraResolveTrackById = resolveNativeOrLocalTrack;
 
+  function getAudioOutputInfo() {
+    const live =
+      (typeof engine.refreshAudioOutputState === "function" &&
+        engine.refreshAudioOutputState()) ||
+      engine.audioOutput ||
+      null;
+    if (live && typeof live === "object" && live.activeType) {
+      return live;
+    }
+    return {
+      activeType: "speaker",
+      activeName: window.SonoraAndroid ? "Динамик телефона" : "Системный аудиовыход",
+      activeKindLabel: window.SonoraAndroid ? "Встроенный динамик" : "Браузер / ОС",
+      wiredConnected: false,
+      wiredName: "",
+      bluetoothConnected: false,
+      bluetoothName: "",
+      btPermissionGranted: true,
+      btNeedsRuntimePerm: false,
+      btEnabled: true,
+      devices: []
+    };
+  }
+
+  function syncHeadphonePrefsToEngine() {
+    if (typeof engine.setHeadphonePrefs === "function") {
+      engine.setHeadphonePrefs(
+        state.prefs.headphoneAutoPause !== false,
+        !!state.prefs.headphoneAutoResume,
+        state.prefs.headphoneButtonsEnabled !== false,
+        state.prefs.headphoneMultiClick !== false
+      );
+    }
+  }
+
+  function updatePlayerAudioDeviceBadge() {
+    const badge = document.getElementById("np-audio-device-badge");
+    if (!badge) return;
+    const out = getAudioOutputInfo();
+    if (out.activeType === "bluetooth" || out.activeType === "wired") {
+      const icon = out.activeType === "bluetooth" ? "🎧" : "🔌";
+      badge.style.display = "inline-flex";
+      badge.classList.toggle("is-wired", out.activeType === "wired");
+      badge.textContent = `${icon} ${out.activeName}`;
+      badge.title = `${out.activeName} (${out.activeKindLabel})`;
+    } else {
+      badge.style.display = "none";
+      badge.classList.remove("is-wired");
+    }
+  }
+
   function applyInitialEngineSettings() {
     const autoRemoved = cleanExistingDuplicatesOnStartup();
     drainNativePlaybackStats();
@@ -2223,6 +2291,27 @@
     window.SonoraThemeManager.apply(state.prefs);
     engine.setRestartOnPrev(state.prefs.smartPrev);
     engine.setSkipStepSec(state.prefs.skipStepSec);
+    syncHeadphonePrefsToEngine();
+    updatePlayerAudioDeviceBadge();
+
+    const devBadge = document.getElementById("np-audio-device-badge");
+    if (devBadge && !devBadge.dataset.bound) {
+      devBadge.dataset.bound = "1";
+      devBadge.addEventListener("click", () => {
+        haptic();
+        if (window.SonoraAndroid && window.SonoraAndroid.openSystemAudioOutputSwitcher) {
+          window.SonoraAndroid.openSystemAudioOutputSwitcher();
+        } else {
+          state.settingsSubTab = "audio";
+          switchTab("settings");
+          setTimeout(() => {
+            document
+              .getElementById("settings-headphones-card")
+              ?.scrollIntoView({ behavior: "smooth", block: "start" });
+          }, 60);
+        }
+      });
+    }
     engine.setTrackGapMs(
       Math.round(
         (typeof state.prefs.trackGapSec === "number" ? state.prefs.trackGapSec : 1.5) * 1000
@@ -4472,6 +4561,7 @@
           ? "🌙 Стоп после трека"
           : "";
     }
+    updatePlayerAudioDeviceBadge();
 
     updateProgressUi(snap);
   }
@@ -11095,7 +11185,110 @@
         ? `Точка A: ${formatTime(snap.abStartMs)} (нажмите для точки B)`
         : "Не задан";
 
+    const outInfo = getAudioOutputInfo();
+    const outBoxClass =
+      outInfo.activeType === "bluetooth"
+        ? "is-bluetooth"
+        : outInfo.activeType === "wired"
+        ? "is-wired"
+        : "is-speaker";
+    const outIcon =
+      outInfo.activeType === "bluetooth"
+        ? "🎧"
+        : outInfo.activeType === "wired"
+        ? "🔌"
+        : "🔊";
+    const wiredValText = outInfo.wiredConnected
+      ? outInfo.wiredName || "Проводная гарнитура (3.5 мм)"
+      : "Не подключены";
+    const btValText = outInfo.bluetoothConnected
+      ? outInfo.bluetoothName || "Bluetooth-наушники"
+      : outInfo.btEnabled === false
+      ? "Выключен"
+      : "Не подключены";
+
     body.innerHTML = `
+      <div class="settings-card highlight-border" id="settings-headphones-card">
+        <div class="bb-head">
+          <span class="settings-card-title" style="margin:0;">🎧 Наушники и Bluetooth-аудио</span>
+          <span class="muted-badge">${escapeHtml(outInfo.activeKindLabel || "Активный вывод звука")}</span>
+        </div>
+
+        <div class="headphones-status-box ${outBoxClass}">
+          <div class="hp-route-icon" aria-hidden="true">${outIcon}</div>
+          <div class="hp-route-meta">
+            <div class="hp-route-name">${escapeHtml(outInfo.activeName || "Динамик телефона")}</div>
+            <div class="hp-route-sub">Активный вывод звука</div>
+          </div>
+        </div>
+
+        <div class="hp-chips-row">
+          <div class="hp-chip is-wired ${outInfo.wiredConnected ? "is-connected" : ""}">
+            <span class="hp-chip-label">Проводные (3.5 мм / USB-C)</span>
+            <span class="hp-chip-val">${escapeHtml(wiredValText)}</span>
+          </div>
+          <div class="hp-chip is-bt ${outInfo.bluetoothConnected ? "is-connected" : ""}">
+            <span class="hp-chip-label">Беспроводные (Bluetooth)</span>
+            <span class="hp-chip-val">${escapeHtml(btValText)}</span>
+          </div>
+        </div>
+
+        ${
+          window.SonoraAndroid && outInfo.btNeedsRuntimePerm
+            ? `<button class="pill-btn accent" id="btn-hp-grant-bt" style="width:100%;justify-content:center;margin-top:10px;">
+                Разрешить показ точного имени Bluetooth-наушников
+              </button>`
+            : ""
+        }
+
+        <div class="hp-actions-grid">
+          <button class="pill-btn accent" id="btn-hp-output-switcher" type="button">🔈 Устройство вывода</button>
+          <button class="pill-btn" id="btn-hp-open-bt" type="button">ᛒ Bluetooth-пары</button>
+        </div>
+
+        <div class="toggle-row mt-14">
+          <div>
+            <div class="toggle-title">Автопауза при отключении наушников</div>
+            <div class="toggle-sub">Ставить на паузу при выдёргивании штекера или разрыве Bluetooth, чтобы звук не шёл в динамик</div>
+          </div>
+          <button class="switch-btn ${
+            state.prefs.headphoneAutoPause !== false ? "on" : ""
+          }" id="toggle-hp-auto-pause" type="button"><span></span></button>
+        </div>
+
+        <div class="toggle-row mt-14">
+          <div>
+            <div class="toggle-title">Автозапуск при подключении наушников</div>
+            <div class="toggle-sub">Плавно продолжать трек при подключении проводных или беспроводных наушников</div>
+          </div>
+          <button class="switch-btn ${
+            state.prefs.headphoneAutoResume ? "on" : ""
+          }" id="toggle-hp-auto-resume" type="button"><span></span></button>
+        </div>
+
+        <div class="toggle-row mt-14">
+          <div>
+            <div class="toggle-title">Кнопки и сенсоры гарнитуры</div>
+            <div class="toggle-sub">Управление с проводного пульта и сенсоров Bluetooth-наушников даже на заблокированном экране</div>
+          </div>
+          <button class="switch-btn ${
+            state.prefs.headphoneButtonsEnabled !== false ? "on" : ""
+          }" id="toggle-hp-buttons" type="button"><span></span></button>
+        </div>
+
+        <div class="toggle-row mt-14 ${
+          state.prefs.headphoneButtonsEnabled !== false ? "" : "dimmed"
+        }">
+          <div>
+            <div class="toggle-title">Жесты 2× и 3× нажатия на гарнитуре</div>
+            <div class="toggle-sub">1× Пауза/Пуск • 2× Следующий трек • 3× Предыдущий трек</div>
+          </div>
+          <button class="switch-btn ${
+            state.prefs.headphoneMultiClick !== false ? "on" : ""
+          }" id="toggle-hp-multiclick" type="button"><span></span></button>
+        </div>
+      </div>
+
       <div class="settings-card highlight-border">
         <div class="bb-head">
           <span class="settings-card-title" style="margin:0;">🕊 Переход тишины между треками</span>
@@ -11309,6 +11502,66 @@
         </div>
       </div>
     `;
+
+    document.getElementById("btn-hp-output-switcher")?.addEventListener("click", () => {
+      haptic();
+      if (window.SonoraAndroid && window.SonoraAndroid.openSystemAudioOutputSwitcher) {
+        window.SonoraAndroid.openSystemAudioOutputSwitcher();
+      } else {
+        showToast("В Android APK откроется системная шторка выбора динамика / наушников / Bluetooth");
+      }
+    });
+
+    document.getElementById("btn-hp-open-bt")?.addEventListener("click", () => {
+      haptic();
+      if (window.SonoraAndroid && window.SonoraAndroid.openBluetoothSettings) {
+        window.SonoraAndroid.openBluetoothSettings();
+      } else {
+        showToast("В Android APK откроются системные настройки Bluetooth-устройств");
+      }
+    });
+
+    document.getElementById("btn-hp-grant-bt")?.addEventListener("click", () => {
+      haptic();
+      if (window.SonoraAndroid && window.SonoraAndroid.requestBluetoothConnectPermission) {
+        window.SonoraAndroid.requestBluetoothConnectPermission();
+      }
+    });
+
+    document.getElementById("toggle-hp-auto-pause")?.addEventListener("click", () => {
+      haptic();
+      state.prefs.headphoneAutoPause = !(state.prefs.headphoneAutoPause !== false);
+      savePrefs();
+      syncHeadphonePrefsToEngine();
+      renderSettingsTab();
+    });
+
+    document.getElementById("toggle-hp-auto-resume")?.addEventListener("click", () => {
+      haptic();
+      state.prefs.headphoneAutoResume = !state.prefs.headphoneAutoResume;
+      savePrefs();
+      syncHeadphonePrefsToEngine();
+      renderSettingsTab();
+    });
+
+    document.getElementById("toggle-hp-buttons")?.addEventListener("click", () => {
+      haptic();
+      state.prefs.headphoneButtonsEnabled = !(state.prefs.headphoneButtonsEnabled !== false);
+      savePrefs();
+      syncHeadphonePrefsToEngine();
+      renderSettingsTab();
+    });
+
+    document.getElementById("toggle-hp-multiclick")?.addEventListener("click", () => {
+      haptic();
+      state.prefs.headphoneMultiClick = !(state.prefs.headphoneMultiClick !== false);
+      if (state.prefs.headphoneMultiClick && state.prefs.headphoneButtonsEnabled === false) {
+        state.prefs.headphoneButtonsEnabled = true;
+      }
+      savePrefs();
+      syncHeadphonePrefsToEngine();
+      renderSettingsTab();
+    });
 
     document.querySelectorAll("#track-gap-options [data-gap-sec]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -13982,7 +14235,7 @@
         );
       });
     } else if (type === "aboutUs") {
-      const appVer = window.SONORA_APP_VERSION || "1.9.46";
+      const appVer = window.SONORA_APP_VERSION || "1.9.47";
       const buildNum =
         window.SONORA_REAL_BUILD_COUNT ||
         (Array.isArray(window.SONORA_CHANGELOG) ? window.SONORA_CHANGELOG.length : 64);
@@ -15781,6 +16034,33 @@
 
     if (event === "sleep_triggered") {
       showToast("🌙 Таймер сна остановил воспроизведение");
+    }
+
+    if (
+      event === "audio_devices_changed" ||
+      event === "headphone_connected" ||
+      event === "headphone_connected_resumed" ||
+      event === "headphone_disconnected" ||
+      event === "headphone_disconnected_paused"
+    ) {
+      updatePlayerAudioDeviceBadge();
+      if (state.activeTab === "settings" && state.settingsSubTab === "audio") {
+        renderSettingsTab();
+      }
+      if (event === "headphone_connected") {
+        const info = getAudioOutputInfo();
+        showToast(`🎧 Подключено: ${info.activeName}`);
+      } else if (event === "headphone_connected_resumed") {
+        const info = getAudioOutputInfo();
+        showToast(`🎧 Автозапуск в наушниках: ${info.activeName}`);
+      } else if (event === "headphone_disconnected_paused") {
+        if (isPreviewCurrentlyPlaying()) {
+          pauseActivePreview();
+        }
+        showToast("⏸ Пауза: наушники отключены");
+      } else if (event === "headphone_disconnected") {
+        showToast("🔌 Наушники отключены");
+      }
     }
 
     if (event === "system_volume_zero_paused") {

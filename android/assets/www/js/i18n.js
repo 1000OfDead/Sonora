@@ -848,6 +848,37 @@
     "Треки скрыты фильтром папок": "Tracks hidden by folder filter",
     "⚙ Настроить списки папок": "⚙ Configure folder lists",
     "↺ Все папки (выкл. фильтр)": "↺ All folders (turn off filter)",
+    "🎧 Наушники и Bluetooth-аудио": "🎧 Headphones & Bluetooth Audio",
+    "Активный вывод звука": "Active Audio Output",
+    "Проводные (3.5 мм / USB-C)": "Wired (3.5mm / USB-C)",
+    "Беспроводные (Bluetooth)": "Wireless (Bluetooth)",
+    "Не подключены": "Not connected",
+    "Выключен": "Turned off",
+    "Динамик телефона": "Phone Speaker",
+    "Встроенный динамик": "Built-in Speaker",
+    "Системный аудиовыход": "System Audio Output",
+    "Браузер / ОС": "Browser / OS",
+    "Проводная гарнитура (3.5 мм)": "Wired Headset (3.5mm)",
+    "Проводные наушники (3.5 мм)": "Wired Headphones (3.5mm)",
+    "Наушники USB-C / ЦАП": "USB-C Headphones / DAC",
+    "Цифровой USB-C": "USB-C Digital Audio",
+    "Проводной 3.5 мм": "Wired 3.5mm / AUX",
+    "Bluetooth-наушники": "Bluetooth Headphones",
+    "Наушники Bluetooth LE": "Bluetooth LE Audio",
+    "🔈 Устройство вывода": "🔈 Audio Output",
+    "ᛒ Bluetooth-пары": "ᛒ Bluetooth Pairing",
+    "Разрешить показ точного имени Bluetooth-наушников": "Allow reading exact Bluetooth headphone name",
+    "Автопауза при отключении наушников": "Auto-pause when headphones disconnect",
+    "Ставить на паузу при выдёргивании штекера или разрыве Bluetooth, чтобы звук не шёл в динамик": "Pause immediately if unplugged or Bluetooth drops so music never plays on speaker",
+    "Автозапуск при подключении наушников": "Auto-resume when headphones connect",
+    "Плавно продолжать трек при подключении проводных или беспроводных наушников": "Smoothly resume playback when wired or wireless headphones connect",
+    "Кнопки и сенсоры гарнитуры": "Headset buttons & TWS touch controls",
+    "Управление с проводного пульта и сенсоров Bluetooth-наушников даже на заблокированном экране": "Control playback from inline remotes and TWS earbuds even with screen locked",
+    "Жесты 2× и 3× нажатия на гарнитуре": "2× and 3× multi-click gestures",
+    "1× Пауза/Пуск • 2× Следующий трек • 3× Предыдущий трек": "1× Play/Pause • 2× Next track • 3× Previous track",
+    "Устройство вывода звука": "Audio output device",
+    "⏸ Пауза: наушники отключены": "⏸ Paused: headphones disconnected",
+    "🔌 Наушники отключены": "🔌 Headphones disconnected",
     "Скоро": "Soon",
     "Новые обложки скоро": "New covers soon",
     "← Назад": "← Back"
@@ -870,6 +901,14 @@
 
   // Dynamic Regex Patterns for counters, timers, badges, toasts & interpolated labels
   const PATTERNS_EN = [
+    [
+      /^🎧 Подключено:\s*(.+)$/,
+      (_, name) => `🎧 Connected: ${name}`
+    ],
+    [
+      /^🎧 Автозапуск в наушниках:\s*(.+)$/,
+      (_, name) => `🎧 Resumed in headphones: ${name}`
+    ],
     [
       /^✓\s*У вас установлена самая свежая версия Sonora v([0-9.]+)\s*\((?:build|сборка) #(\d+)\)\.$/,
       (_, v, b) => `✓ You have the latest version of Sonora v${v} (build #${b}).`

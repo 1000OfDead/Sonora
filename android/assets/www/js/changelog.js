@@ -2,18 +2,54 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "1.9.46";
-window.SONORA_BUILD_NUMBER = 236;
-window.SONORA_REAL_BUILD_COUNT = 67;
+window.SONORA_APP_VERSION = "1.9.47";
+window.SONORA_BUILD_NUMBER = 237;
+window.SONORA_REAL_BUILD_COUNT = 68;
 window.SONORA_RELEASE_DATE = "17.12.2026";
 
 window.SONORA_CHANGELOG = [
   {
-    version: "1.9.46",
-    code: 236,
+    version: "1.9.47",
+    code: 237,
     date: "17 декабря 2026",
     tag: "Актуальный релиз",
     tagType: "current",
+    title: "Коннект с проводными и беспроводными Bluetooth-наушниками",
+    titleEn: "Wired & Wireless Bluetooth Headphone Integration",
+    summary:
+      "Полноценная нативная интеграция с проводными (3.5 мм / USB-C) и беспроводными (Bluetooth A2DP / TWS / LE Audio) наушниками: живой статус и имя наушников, системный выбор вывода звука, управление кнопками гарнитуры (1× / 2× / 3× даже при выключенном экране), автопауза при отключении и опциональный автозапуск при подключении.",
+    summaryEn:
+      "Full native integration with wired (3.5mm / USB-C) and wireless (Bluetooth A2DP / TWS / LE Audio) headphones: live output status & device name, system audio output switcher, hardware/TWS media buttons (1× / 2× / 3× even with screen off), auto-pause on disconnect, and optional auto-resume on connect.",
+    changes: [
+      {
+        type: "new",
+        label: "Карточка «Наушники и Bluetooth-аудио» в «Настройки → Звук»",
+        text: "Отображает активный вывод звука (Динамик, Проводные 3.5 мм / USB-C или точное имя Bluetooth-наушников), статус обоих каналов и быстрые кнопки «Устройство вывода» (системная шторка Android поверх плеера) и «Настройки Bluetooth».",
+        labelEn: "'Headphones & Bluetooth Audio' Card in 'Settings → Sound'",
+        textEn: "Shows active audio route (Speaker, Wired 3.5mm / USB-C, or connected Bluetooth headphone name), status badges, and one-tap buttons for Android's System Output Switcher and Bluetooth Settings."
+      },
+      {
+        type: "new",
+        label: "Кнопки/сенсоры гарнитуры (1× / 2× / 3×) и работа при заблокированном экране",
+        text: "Добавлен нативный MediaButtonIntentReceiver и обработчик жестов гарнитуры: 1 нажатие — Пауза/Пуск, 2 нажатия — Следующий трек, 3 нажатия — Предыдущий трек, плюс мгновенные команды Bluetooth AVRCP.",
+        labelEn: "Headset Buttons & TWS Touch Gestures (1× / 2× / 3×) with Screen Off",
+        textEn: "Added native MediaButtonIntentReceiver and multi-click handler: 1× Play/Pause, 2× Next Track, 3× Previous Track, plus zero-latency Bluetooth AVRCP commands."
+      },
+      {
+        type: "improved",
+        label: "Автопауза при отключении и автозапуск по желанию",
+        text: "При отключении наушников трек мгновенно встаёт на паузу без утечки звука в динамик, а в настройках можно по желанию включить плавный автозапуск музыки при подключении наушников.",
+        labelEn: "Instant Auto-Pause & Optional Soft-Fade Auto-Resume",
+        textEn: "Unplugging wired headphones or disconnecting Bluetooth pauses immediately before speaker routing, while auto-resume on headphone connect can be toggled on in Settings."
+      }
+    ]
+  },
+  {
+    version: "1.9.46",
+    code: 236,
+    date: "17 декабря 2026",
+    tag: "Предыдущий релиз",
+    tagType: "prev",
     title: "Белый и чёрный списки папок в разделе «Файлы»",
     titleEn: "Folder Whitelist & Blacklist Filter in 'Files'",
     summary:
@@ -34,8 +70,8 @@ window.SONORA_CHANGELOG = [
     version: "1.9.45",
     code: 235,
     date: "17 декабря 2026",
-    tag: "Предыдущий релиз",
-    tagType: "prev",
+    tag: "Стабильный",
+    tagType: "stable",
     title: "Смена иконки приложения Sonora («Классика» + 3 новых варианта)",
     titleEn: "Switchable Sonora App Icons ('Classic' + 3 New Variants)",
     summary:

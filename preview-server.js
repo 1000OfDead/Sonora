@@ -16,9 +16,9 @@ const crypto = require("crypto");
 
 const PORT = Number(process.env.PORT || 3000);
 const WWW_ROOT = path.join(__dirname, "android", "assets", "www");
-const APK_PATH = fs.existsSync("/home/user/Sonora-v1.9.46.apk")
-  ? "/home/user/Sonora-v1.9.46.apk"
-  : path.join(__dirname, "dist", "Sonora-v1.9.46.apk");
+const APK_PATH = fs.existsSync("/home/user/Sonora-v1.9.47.apk")
+  ? "/home/user/Sonora-v1.9.47.apk"
+  : path.join(__dirname, "dist", "Sonora-v1.9.47.apk");
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -3094,19 +3094,19 @@ const server = http.createServer(async (req, res) => {
       sha256 = crypto.createHash("sha256").update(buf).digest("hex");
     }
     const manifest = {
-      versionName: "1.9.46",
-      versionCode: 236,
-      realBuildCount: 67,
-      title: "Белый и чёрный списки папок в разделе «Файлы»",
-      summary: "Вырезана экспериментальная комната, а варианты обложек оформлены в фирменном минималистичном стиле классической иконки Sonora (сборка #65).",
+      versionName: "1.9.47",
+      versionCode: 237,
+      realBuildCount: 68,
+      title: "Коннект с проводными и беспроводными Bluetooth-наушниками",
+      summary: "Полноценная нативная интеграция с проводными (3.5 мм / USB-C) и беспроводными (Bluetooth A2DP / TWS / LE Audio) наушниками, управление кнопками гарнитуры 1×/2×/3×, автопауза и системный выбор вывода звука.",
       notes: [
-        "Жесты мини-плеера: потянуть вниз — остановить совсем, свайп влево/вправо — следующий/предыдущий трек",
-        "Индивидуальные кнопки загрузки «⬇» у каждого трека в плейлистах по поиску + информационные метки VPN в РФ",
-        "Обновлённая компоновка виджета (♥, 🔀, 🔁 слева) и обновлённый порядок карточек в «Темах»"
+        "Карточка «Наушники и Bluetooth-аудио» в «Настройки → Звук» с живым именем наушников и системной шторкой выбора вывода звука",
+        "Кнопки и сенсоры гарнитуры (1× Пауза/Пуск, 2× Следующий, 3× Предыдущий) даже при выключенном экране",
+        "Мгновенная автопауза при отключении наушников + опциональный плавный автозапуск при подключении"
       ],
       sizeBytes,
       sha256,
-      apkUrl: "/Sonora-v1.9.46.apk",
+      apkUrl: "/Sonora-v1.9.47.apk",
       publishedAt: new Date().toISOString()
     };
     res.writeHead(200, {
@@ -3128,7 +3128,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {
       "Content-Type": MIME_MAP[".apk"],
       "Content-Length": stat.size,
-      "Content-Disposition": 'attachment; filename="Sonora-v1.9.46.apk"'
+      "Content-Disposition": 'attachment; filename="Sonora-v1.9.47.apk"'
     });
     fs.createReadStream(APK_PATH).pipe(res);
     return;
