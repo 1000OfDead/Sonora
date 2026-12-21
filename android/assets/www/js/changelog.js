@@ -2,18 +2,47 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "1.9.49";
-window.SONORA_BUILD_NUMBER = 239;
-window.SONORA_REAL_BUILD_COUNT = 70;
-window.SONORA_RELEASE_DATE = "20.12.2026";
+window.SONORA_APP_VERSION = "1.9.50";
+window.SONORA_BUILD_NUMBER = 240;
+window.SONORA_REAL_BUILD_COUNT = 71;
+window.SONORA_RELEASE_DATE = "21.12.2026";
 
 window.SONORA_CHANGELOG = [
+  {
+    version: "1.9.50",
+    code: 240,
+    date: "21 декабря 2026",
+    tag: "Актуальный релиз",
+    tagType: "current",
+    title: "Исправление нажатия на плашку наушников (HyperOS) и круглой кнопки виджета",
+    titleEn: "Headphone Pill Crash Fix (HyperOS MediaRouter2) & Full Round Widget Play Button",
+    summary:
+      "Устранён системный сбой Xiaomi HyperOS («owner.viewModelStore must not be null») при нажатии на плашку наушников в плеере за счёт перехода со старого SettingsPanelActivity на нативный MediaRouter2.showSystemOutputSwitcher(), а в домашнем виджете 3×1 / 4×1 / 4×2 полностью убрана обрезка круглой кнопки Play/Pause сверху и снизу.",
+    summaryEn:
+      "Fixed the Xiaomi HyperOS SettingsPanelActivity crash ('owner.viewModelStore must not be null') when tapping the player headphone pill by switching to Android 14+ MediaRouter2.showSystemOutputSwitcher(), and eliminated top/bottom clipping on the round Play/Pause button in the 3×1 / 4×1 / 4×2 home screen widget.",
+    changes: [
+      {
+        type: "fix",
+        label: "Нажатие на плашку наушников без сбоя системных Настроек Xiaomi HyperOS",
+        text: "Удалён устаревший вызов com.android.settings.panel.action.MEDIA_OUTPUT (вызывавший падение SettingsPanelActivity на MIUI / HyperOS). Теперь используется официальный системный переключатель Android 14+ MediaRouter2.showSystemOutputSwitcher() с безопасным резервом через плавающую панель громкости и вывода STREAM_MUSIC, а долгое нажатие на плашку открывает карточку «Наушники и Bluetooth-аудио».",
+        labelEn: "Crash-Free Headphone Pill Output Switcher on Xiaomi HyperOS",
+        textEn: "Removed legacy com.android.settings.panel.action.MEDIA_OUTPUT (which crashed Xiaomi HyperOS SettingsPanelActivity) in favor of Android 14+ MediaRouter2.showSystemOutputSwitcher() with safe STREAM_MUSIC HUD fallback; long-pressing the pill opens the Headphones & Bluetooth card."
+      },
+      {
+        type: "fix",
+        label: "Идеально ровная круглая кнопка Play/Pause в виджете рабочего стола",
+        text: "Сбалансирована вертикальная геометрия макетов виджета 3×1 и 4×1 (фиксированная высота нижнего ряда, независимые от системного масштаба шрифта размеры текста в dp и отключение clipChildren / clipToPadding), благодаря чему круглая кнопка Play/Pause больше не подрезается сверху и снизу на лаунчере Xiaomi.",
+        labelEn: "Unclipped Circular Play/Pause Button in Home Screen Widget",
+        textEn: "Rebalanced vertical heights in 3×1 and 4×1 widget layouts (explicit bottom-row height, fontScale-proof dp typography, and clipChildren/clipToPadding=false) so the circular Play/Pause button is never clipped at top or bottom."
+      }
+    ]
+  },
   {
     version: "1.9.49",
     code: 239,
     date: "20 декабря 2026",
-    tag: "Актуальный релиз",
-    tagType: "current",
+    tag: "Предыдущий релиз",
+    tagType: "prev",
     title: "Полный стек Bluetooth AVRCP 1.6 + MediaBrowserService для A9 Pro ANC и смарт-кейсов",
     titleEn: "Full Bluetooth AVRCP 1.6 + MediaBrowserService Stack for A9 Pro ANC & Smart Cases",
     summary:
@@ -48,8 +77,8 @@ window.SONORA_CHANGELOG = [
     version: "1.9.48",
     code: 238,
     date: "20 декабря 2026",
-    tag: "Предыдущий релиз",
-    tagType: "prev",
+    tag: "Стабильная",
+    tagType: "stable",
     title: "Исправление жестов TWS Bluetooth-наушников и красная плашка наушников",
     titleEn: "TWS Wireless Headphone Gestures Fix & Crimson Headphone Pill",
     summary:

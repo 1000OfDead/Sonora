@@ -20,6 +20,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.ImageDecoder;
 import android.media.AudioManager;
+import android.media.MediaRouter2;
 import android.media.MediaScannerConnection;
 import android.media.session.MediaController;
 import android.media.session.MediaSession;
@@ -216,7 +217,7 @@ public class MainActivity extends Activity {
         attachServiceListener(MusicService.getActiveInstance());
 
         handleIncomingIntent(getIntent());
-        webView.loadUrl("https://" + VIRTUAL_HOST + "/index.html?v=239");
+        webView.loadUrl("https://" + VIRTUAL_HOST + "/index.html?v=240");
         requestNotificationPermissionIfNeeded();
     }
 
@@ -1171,8 +1172,8 @@ public class MainActivity extends Activity {
         public String getPlatformInfo() {
             JSONObject o = new JSONObject();
             try {
-                String vName = "1.9.49";
-                int vCode = 239;
+                String vName = "1.9.50";
+                int vCode = 240;
                 try {
                     PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
                     if (pi.versionName != null && !pi.versionName.isEmpty()) {
@@ -1601,7 +1602,7 @@ public class MainActivity extends Activity {
                         conn.setConnectTimeout(10000);
                         conn.setReadTimeout(15000);
                         conn.setInstanceFollowRedirects(true);
-                        conn.setRequestProperty("User-Agent", "SonoraPlayer/1.9.49");
+                        conn.setRequestProperty("User-Agent", "SonoraPlayer/1.9.50");
                         try {
                             if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
                                 return readAllStreamBytes(conn.getInputStream());
@@ -2398,21 +2399,24 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openSystemAudioOutputSwitcher() {
             runOnUiThread(() -> {
-                // 1. Try Android 11+ Media Output Slice Panel (opens sleek overlay right over Sonora)
-                String[] panelActions = new String[]{
-                        "com.android.settings.panel.action.MEDIA_OUTPUT",
-                        "android.settings.panel.action.VOLUME"
-                };
-                for (String act : panelActions) {
+                // 1. Android 14+ (API 34+, including Xiaomi HyperOS 1/2/3):
+                //    Use official MediaRouter2.showSystemOutputSwitcher() which opens SystemUI's
+                //    native Media Output Switcher (MiPlay / HyperOS SystemUI dialog) directly over
+                //    Sonora. NEVER start legacy com.android.settings.panel.action.MEDIA_OUTPUT or
+                //    VOLUME, because Xiaomi HyperOS SettingsPanelActivity crashes com.android.settings
+                //    with NullPointerException ("owner.viewModelStore must not be null").
+                if (Build.VERSION.SDK_INT >= 34) {
                     try {
-                        Intent panel = new Intent(act);
-                        panel.putExtra("com.android.settings.panel.extra.PACKAGE_NAME", getPackageName());
-                        panel.putExtra("android.provider.extra.PACKAGE_NAME", getPackageName());
-                        startActivity(panel);
-                        return;
-                    } catch (Exception ignored) {}
+                        MediaRouter2 mr2 = MediaRouter2.getInstance(MainActivity.this);
+                        if (mr2 != null && mr2.showSystemOutputSwitcher()) {
+                            return;
+                        }
+                    } catch (Throwable ignored) {}
                 }
-                // 2. Fallback: show system STREAM_MUSIC volume HUD (has output switcher button on MIUI/OneUI/ColorOS)
+
+                // 2. Universal crash-free fallback (Android 8–13 & OEMs where MediaRouter2 declines):
+                //    Show system STREAM_MUSIC floating volume HUD, which includes the native audio
+                //    output switcher button on Xiaomi MIUI/HyperOS, Samsung OneUI, ColorOS, and AOSP.
                 try {
                     AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
                     if (am != null) {
@@ -2423,13 +2427,14 @@ public class MainActivity extends Activity {
                         );
                         return;
                     }
-                } catch (Exception ignored) {}
-                // 3. Final fallback: Sound settings
+                } catch (Throwable ignored) {}
+
+                // 3. Final fallback: Bluetooth device settings
                 try {
-                    Intent snd = new Intent(Settings.ACTION_SOUND_SETTINGS);
-                    snd.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    startActivity(snd);
-                } catch (Exception ignored) {}
+                    Intent bt = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
+                    bt.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(bt);
+                } catch (Throwable ignored) {}
             });
         }
 

@@ -1,16 +1,15 @@
 {
-  "versionName": "1.9.49",
-  "versionCode": 239,
-  "realBuildCount": 70,
-  "title": "Полный стек Bluetooth AVRCP 1.6 + MediaBrowserService для A9 Pro ANC и смарт-кейсов",
-  "summary": "Реализована полная системная архитектура уровня Musicolet для беспроводных наушников A9 Pro ANC и зарядных смарт-кейсов с экраном: экспорт MediaBrowserService, синхронизация очереди Queue + ActiveQueueItemId для AVRCP 1.4–1.6, захват системной медиа-сессии через беззвучный 30-мс PCM-импульс, устранение рассинхрона PlaybackState на Bluetooth A2DP, поддержка scancode 164 / ACTION_UP и живой монитор сигналов гарнитуры в «Настройки → Звук».",
+  "versionName": "1.9.50",
+  "versionCode": 240,
+  "realBuildCount": 71,
+  "title": "Исправление нажатия на плашку наушников (HyperOS) и круглой кнопки виджета",
+  "summary": "Устранён системный сбой Xiaomi HyperOS («owner.viewModelStore must not be null») при нажатии на плашку наушников в плеере за счёт перехода со старого SettingsPanelActivity на нативный MediaRouter2.showSystemOutputSwitcher(), а в домашнем виджете 3×1 / 4×1 / 4×2 полностью убрана обрезка круглой кнопки Play/Pause сверху и снизу.",
   "notes": [
-    "MediaBrowserService + синхронизация очереди AVRCP 1.4–1.6 (наушники и экран кейса A9 Pro ANC): MusicService переведён на системный MediaBrowserService с публикацией связанной очереди MediaSession.QueueItem и ActiveQueueItemId, благодаря чему Bluetooth-стек Android / Xiaomi HyperOS (MediaPlayerList / isMetadataSynced) регистрирует Sonora как полноправный адресуемый Bluetooth-плеер наравне с Musicolet.",
-    "Устранение рассинхрона PlaybackState при старте Bluetooth A2DP и умный Toggle PLAY/PAUSE: Исправлена гонка при пробуждении Bluetooth A2DP, из-за которой PlaybackState оставался в STATE_PAUSED во время игры музыки, а команды системного диспетчера («android») игнорировались. Добавлен беззвучный 30-мс PCM-захват AudioPlayerStateMonitor, поддержка scancode 164 (AVRCP.kl) и одиночных импульсов ACTION_UP.",
-    "Живой индикатор отклика кнопок наушников и кейса в «Настройки → Звук»: В карточке «Наушники и Bluetooth-аудио» добавлен индикатор входящих сигналов гарнитуры/кейса в реальном времени и быстрая кнопка перехода к системным разрешениям и автозапуску Sonora для Xiaomi HyperOS."
+    "Нажатие на плашку наушников без сбоя системных Настроек Xiaomi HyperOS: Удалён устаревший вызов com.android.settings.panel.action.MEDIA_OUTPUT (вызывавший падение SettingsPanelActivity на MIUI / HyperOS). Теперь используется официальный системный переключатель Android 14+ MediaRouter2.showSystemOutputSwitcher() с безопасным резервом через плавающую панель громкости и вывода STREAM_MUSIC, а долгое нажатие на плашку открывает карточку «Наушники и Bluetooth-аудио».",
+    "Идеально ровная круглая кнопка Play/Pause в виджете рабочего стола: Сбалансирована вертикальная геометрия макетов виджета 3×1 и 4×1 (фиксированная высота нижнего ряда, независимые от системного масштаба шрифта размеры текста в dp и отключение clipChildren / clipToPadding), благодаря чему круглая кнопка Play/Pause больше не подрезается сверху и снизу на лаунчере Xiaomi."
   ],
   "sizeBytes": 3880357,
-  "sha256": "2aba0e0d36cf7429c7562ba1317402b9eedd0c9de79128c1d2082e4276769745",
-  "apkUrl": "https://github.com/1000OfDead/Sonora/releases/download/v1.9.49/Sonora-v1.9.49.apk",
-  "publishedAt": "2026-12-20T10:51:00Z"
+  "sha256": "7d6a635635616f941fb30e7e0bb5baa6e7745009badd59700f17d779cbf1e8ff",
+  "apkUrl": "https://github.com/1000OfDead/Sonora/releases/download/v1.9.50/Sonora-v1.9.50.apk",
+  "publishedAt": "2026-12-21T04:48:42Z"
 }

@@ -2302,19 +2302,27 @@
     const devBadge = document.getElementById("np-audio-device-badge");
     if (devBadge && !devBadge.dataset.bound) {
       devBadge.dataset.bound = "1";
+      const openHeadphonesSettingsCard = () => {
+        state.settingsSubTab = "audio";
+        switchTab("settings");
+        setTimeout(() => {
+          document
+            .getElementById("settings-headphones-card")
+            ?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }, 60);
+      };
       devBadge.addEventListener("click", () => {
         haptic();
         if (window.SonoraAndroid && window.SonoraAndroid.openSystemAudioOutputSwitcher) {
           window.SonoraAndroid.openSystemAudioOutputSwitcher();
         } else {
-          state.settingsSubTab = "audio";
-          switchTab("settings");
-          setTimeout(() => {
-            document
-              .getElementById("settings-headphones-card")
-              ?.scrollIntoView({ behavior: "smooth", block: "start" });
-          }, 60);
+          openHeadphonesSettingsCard();
         }
+      });
+      devBadge.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        haptic();
+        openHeadphonesSettingsCard();
       });
     }
     engine.setTrackGapMs(
@@ -14294,7 +14302,7 @@
         );
       });
     } else if (type === "aboutUs") {
-      const appVer = window.SONORA_APP_VERSION || "1.9.49";
+      const appVer = window.SONORA_APP_VERSION || "1.9.50";
       const buildNum =
         window.SONORA_REAL_BUILD_COUNT ||
         (Array.isArray(window.SONORA_CHANGELOG) ? window.SONORA_CHANGELOG.length : 64);
