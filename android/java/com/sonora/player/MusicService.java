@@ -50,6 +50,8 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.service.media.MediaBrowserService;
+import android.system.Os;
+import android.system.OsConstants;
 import android.util.Base64;
 import android.view.KeyEvent;
 
@@ -106,6 +108,7 @@ public class MusicService extends MediaBrowserService {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private MediaPlayer mediaPlayer;
+    private int sharedAudioSessionId = 0;
     private Equalizer equalizer;
     private BassBoost bassBoost;
     private LoudnessEnhancer loudnessEnhancer;
@@ -134,6 +137,8 @@ public class MusicService extends MediaBrowserService {
     private int skipStepMs = 15000;
     private int trackGapMs = 1500; // 1.5s smooth silence transition between tracks
     private boolean isTrackGapPending = false;
+    private boolean isTailDrainPending = false;
+    private long lastTailDrainDurationMs = 0L;
     private PowerManager.WakeLock gapWakeLock = null;
 
     private boolean eqEnabled = false;
@@ -351,7 +356,8 @@ public class MusicService extends MediaBrowserService {
                 }
                 long tickNow = SystemClock.elapsedRealtime();
                 boolean actualHwPlaying = isMediaActuallyPlaying();
-                if (desiredPlaying && isPrepared && mediaPlayer != null && !actualHwPlaying && !isTrackGapPending) {
+                if (desiredPlaying && isPrepared && mediaPlayer != null
+                        && !actualHwPlaying && !isTrackGapPending && !isTailDrainPending) {
                     if (desiredPlayingSinceElapsedMs > 0L && (tickNow - desiredPlayingSinceElapsedMs) > 1500L) {
                         desiredPlaying = false;
                         updateSessionAndNotification();
@@ -408,8 +414,21 @@ public class MusicService extends MediaBrowserService {
         super.onCreate();
         activeInstance = this;
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (audioManager != null) {
+            try {
+                sharedAudioSessionId = audioManager.generateAudioSessionId();
+                if (sharedAudioSessionId == AudioManager.ERROR) {
+                    sharedAudioSessionId = 0;
+                }
+            } catch (Throwable ignored) {
+                sharedAudioSessionId = 0;
+            }
+        }
         loadPersistedNativeStats();
         loadWidgetModesFromPrefs();
+        if (sharedAudioSessionId > 0) {
+            setupAudioEffects(sharedAudioSessionId);
+        }
         restoreSavedQueueSnapshotFromPrefs();
         createNotificationChannel();
         initAudioFocus();
@@ -1131,6 +1150,83 @@ public class MusicService extends MediaBrowserService {
         result.sendResult(items);
     }
 
+    /**
+     * Runs AFTER the hardware AudioFlinger Deep Buffer + Bluetooth A2DP sink buffer
+     * (420ms speaker / 780ms Bluetooth) has completely finished playing the final frames
+     * of a completed track, preventing MediaPlayer.reset()/seekTo(0) from flushing & cutting
+     * off the last 0.5–0.9 seconds of audio.
+     */
+    private final Runnable tailDrainRunnable = new Runnable() {
+        @Override
+        public void run() {
+            synchronized (MusicService.this) {
+                if (!isTailDrainPending) return;
+                isTailDrainPending = false;
+                long drainedMs = Math.max(0L, lastTailDrainDurationMs);
+
+                if (stopAtTrackEnd) {
+                    stopAtTrackEnd = false;
+                    releaseGapWakeLock();
+                    pausePlayback();
+                    seekToMs(0);
+                    notifyWeb("sleep_triggered");
+                    return;
+                }
+
+                if ("one".equals(repeatMode)) {
+                    currentLoadCounted = false;
+                    seekToMs(0);
+                    long remGap = trackGapMs > 0 ? Math.max(80L, trackGapMs - (drainedMs / 2L)) : 0L;
+                    if (remGap > 0L) {
+                        isTrackGapPending = true;
+                        acquireGapWakeLock(remGap + 1000L);
+                        updateSessionAndNotification();
+                        notifyWeb("state_changed");
+                        mainHandler.postDelayed(gapStartRunnable, remGap);
+                    } else {
+                        releaseGapWakeLock();
+                        resumePlaybackWithSoftFade();
+                        flushPlaybackStats(true, false);
+                    }
+                    return;
+                }
+
+                if (queue.isEmpty()) {
+                    releaseGapWakeLock();
+                    return;
+                }
+
+                int nextIdx = -1;
+                if (currentIndex + 1 < queue.size()) {
+                    nextIdx = currentIndex + 1;
+                } else if ("all".equals(repeatMode)) {
+                    nextIdx = 0;
+                }
+
+                if (nextIdx >= 0) {
+                    pendingColdResumePosMs = 0L;
+                    lastKnownPositionMs = 0L;
+                    currentIndex = nextIdx;
+                    long remGap = trackGapMs > 0 ? Math.max(120L, trackGapMs - (drainedMs / 2L)) : 0L;
+                    if (remGap > 0L) {
+                        isTrackGapPending = true;
+                        acquireGapWakeLock(remGap + 1200L);
+                        loadCurrentTrack(false);
+                        mainHandler.postDelayed(gapStartRunnable, remGap);
+                    } else {
+                        releaseGapWakeLock();
+                        loadCurrentTrack(true);
+                    }
+                } else {
+                    releaseGapWakeLock();
+                    pausePlayback();
+                    seekToMs(0);
+                    notifyWeb("queue_ended");
+                }
+            }
+        }
+    };
+
     private final Runnable gapStartRunnable = new Runnable() {
         @Override
         public void run() {
@@ -1167,7 +1263,9 @@ public class MusicService extends MediaBrowserService {
     }
 
     private synchronized void cancelTrackGap() {
+        isTailDrainPending = false;
         isTrackGapPending = false;
+        mainHandler.removeCallbacks(tailDrainRunnable);
         mainHandler.removeCallbacks(gapStartRunnable);
         releaseGapWakeLock();
     }
@@ -1300,7 +1398,7 @@ public class MusicService extends MediaBrowserService {
             } catch (Throwable ignored) {}
         }
 
-        boolean usedRemuxedCache = false;
+        boolean dataSourceSet = false;
         ParcelFileDescriptor pfd = null;
         try {
             if ("file".equalsIgnoreCase(parsedUri.getScheme()) && parsedUri.getPath() != null) {
@@ -1313,19 +1411,29 @@ public class MusicService extends MediaBrowserService {
                 if (localFile.exists()) {
                     pfd = ParcelFileDescriptor.open(localFile, ParcelFileDescriptor.MODE_READ_ONLY);
                 }
-            } else {
+            } else if ("content".equalsIgnoreCase(parsedUri.getScheme())) {
                 pfd = getContentResolver().openFileDescriptor(parsedUri, "r");
             }
 
-            if (pfd != null && OnlineAudioManager.isFragmentedMp4Descriptor(pfd.getFileDescriptor())) {
-                if (OnlineAudioManager.remuxDescriptorToSeekableM4a(pfd.getFileDescriptor(), seekCache)
-                        && seekCache.exists()
-                        && seekCache.length() > 512L) {
-                    activeSeekableSourceUri = uriStr;
-                    try (FileInputStream fis = new FileInputStream(seekCache)) {
-                        mp.setDataSource(fis.getFD());
-                        usedRemuxedCache = true;
+            if (pfd != null) {
+                if (OnlineAudioManager.isFragmentedMp4Descriptor(pfd.getFileDescriptor())) {
+                    if (OnlineAudioManager.remuxDescriptorToSeekableM4a(pfd.getFileDescriptor(), seekCache)
+                            && seekCache.exists()
+                            && seekCache.length() > 512L) {
+                        activeSeekableSourceUri = uriStr;
+                        try (FileInputStream fis = new FileInputStream(seekCache)) {
+                            mp.setDataSource(fis.getFD());
+                            dataSourceSet = true;
+                        }
                     }
+                }
+                if (!dataSourceSet) {
+                    cleanupSeekableCacheFile();
+                    try {
+                        Os.lseek(pfd.getFileDescriptor(), 0L, OsConstants.SEEK_SET);
+                    } catch (Throwable ignored) {}
+                    mp.setDataSource(pfd.getFileDescriptor());
+                    dataSourceSet = true;
                 }
             }
         } catch (Throwable ignored) {
@@ -1335,7 +1443,7 @@ public class MusicService extends MediaBrowserService {
             }
         }
 
-        if (!usedRemuxedCache) {
+        if (!dataSourceSet) {
             cleanupSeekableCacheFile();
             mp.setDataSource(getApplicationContext(), parsedUri);
         }
@@ -1367,6 +1475,11 @@ public class MusicService extends MediaBrowserService {
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build());
+            if (sharedAudioSessionId > 0) {
+                try {
+                    mediaPlayer.setAudioSessionId(sharedAudioSessionId);
+                } catch (Throwable ignored) {}
+            }
 
             if (item.uri != null) {
                 prepareDataSourceWithSeekRepair(mediaPlayer, item.uri);
@@ -1404,7 +1517,12 @@ public class MusicService extends MediaBrowserService {
                     pendingColdResumePosMs = 0L;
                     performAccurateSeek(mp, targetSeek);
                 }
-                setupAudioEffects(mp.getAudioSessionId());
+                if (sharedAudioSessionId <= 0 || equalizer == null || loudnessEnhancer == null) {
+                    setupAudioEffects(mp.getAudioSessionId());
+                } else {
+                    applyAudioEffects();
+                    applyLoudnessBoost();
+                }
                 mp.setVolume(volume, volume);
                 if (autoPlay) {
                     requestFocusAndStart();
@@ -1417,29 +1535,21 @@ public class MusicService extends MediaBrowserService {
             });
 
             mediaPlayer.setOnCompletionListener(mp -> {
-                flushPlaybackStats(true, false);
-                if (stopAtTrackEnd) {
-                    stopAtTrackEnd = false;
-                    pausePlayback();
-                    seekToMs(0);
-                    notifyWeb("sleep_triggered");
-                    return;
-                }
-                if ("one".equals(repeatMode)) {
-                    currentLoadCounted = false;
-                    seekToMs(0);
-                    if (trackGapMs > 0) {
-                        isTrackGapPending = true;
-                        acquireGapWakeLock(trackGapMs + 1000L);
-                        updateSessionAndNotification();
-                        notifyWeb("state_changed");
-                        mainHandler.postDelayed(gapStartRunnable, trackGapMs);
-                    } else {
-                        resumePlayback();
-                        flushPlaybackStats(true, false);
-                    }
-                } else {
-                    skipToNext(false);
+                synchronized (MusicService.this) {
+                    if (mp != mediaPlayer) return;
+                    flushPlaybackStats(true, false);
+                    mainHandler.removeCallbacks(tailDrainRunnable);
+                    mainHandler.removeCallbacks(gapStartRunnable);
+                    isTrackGapPending = false;
+
+                    // Keep MediaPlayer untouched in PlaybackCompleted state until AudioFlinger
+                    // Deep Buffer + Bluetooth A2DP sink buffer (780ms BT / 420ms speaker) have
+                    // completely finished playing the final frames of the song!
+                    long drainMs = hasActiveBluetoothOutput() ? 780L : 420L;
+                    lastTailDrainDurationMs = drainMs;
+                    isTailDrainPending = true;
+                    acquireGapWakeLock(drainMs + Math.max(0, trackGapMs) + 1500L);
+                    mainHandler.postDelayed(tailDrainRunnable, drainMs);
                 }
             });
 
@@ -1511,14 +1621,12 @@ public class MusicService extends MediaBrowserService {
     private void applyLoudnessBoost() {
         try {
             if (loudnessEnhancer != null) {
-                if (volumeBoostPercent > 0) {
-                    int gainMb = Math.min(1600, volumeBoostPercent * 14);
-                    loudnessEnhancer.setTargetGain(gainMb);
-                    loudnessEnhancer.setEnabled(true);
-                } else {
-                    loudnessEnhancer.setTargetGain(0);
-                    loudnessEnhancer.setEnabled(false);
-                }
+                // Keep enabled on sharedAudioSessionId (0 mB = 1.000x unity pass-through when boost == 0)
+                // so Android AudioPolicyManager uses clean software MediaCodec PCM instead of vendor
+                // compressed DSP OffloadThread (which truncates VBR MP3/M4A track endings).
+                int gainMb = volumeBoostPercent > 0 ? Math.min(1600, volumeBoostPercent * 14) : 0;
+                loudnessEnhancer.setTargetGain(gainMb);
+                loudnessEnhancer.setEnabled(true);
             }
         } catch (Exception ignored) {}
     }
@@ -1652,12 +1760,19 @@ public class MusicService extends MediaBrowserService {
     }
 
     public synchronized void seekToMs(long ms) {
+        boolean wasDrainingTail = isTailDrainPending;
+        if (wasDrainingTail) {
+            cancelTrackGap();
+        }
         if (mediaPlayer != null && isPrepared) {
             try {
                 pendingColdResumePosMs = 0L;
                 long dur = getDurationMs();
                 long target = Math.max(0L, dur > 0 ? Math.min(ms, dur) : ms);
                 performAccurateSeek(mediaPlayer, target);
+                if (wasDrainingTail && target < Math.max(0L, dur - 300L)) {
+                    requestFocusAndStart();
+                }
                 lastWidgetDisplayedSec = -1L;
                 lastWidgetPermille = -10;
                 updatePlaybackStateOnly();
@@ -1759,7 +1874,7 @@ public class MusicService extends MediaBrowserService {
     }
 
     public synchronized boolean isPlaying() {
-        return isTrackGapPending || desiredPlaying || isMediaActuallyPlaying();
+        return isTailDrainPending || isTrackGapPending || desiredPlaying || isMediaActuallyPlaying();
     }
 
     public synchronized long getPositionMs() {
@@ -2587,7 +2702,9 @@ public class MusicService extends MediaBrowserService {
     private void releaseMediaPlayer() {
         desiredPlaying = false;
         desiredPlayingSinceElapsedMs = 0L;
-        releaseAudioEffects();
+        if (sharedAudioSessionId <= 0) {
+            releaseAudioEffects();
+        }
         if (mediaPlayer != null) {
             try {
                 mediaPlayer.reset();
@@ -3216,6 +3333,21 @@ public class MusicService extends MediaBrowserService {
         return false;
     }
 
+    private synchronized boolean hasActiveBluetoothOutput() {
+        if (audioManager == null) return false;
+        try {
+            AudioDeviceInfo[] outs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+            if (outs != null) {
+                for (AudioDeviceInfo dev : outs) {
+                    if (dev != null && dev.isSink() && isBluetoothOutputType(dev.getType())) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
     public static boolean isWiredOutputType(int type) {
         return type == AudioDeviceInfo.TYPE_WIRED_HEADSET
                 || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
@@ -3501,6 +3633,7 @@ public class MusicService extends MediaBrowserService {
         unregisterSystemVolumeWatchers();
         unregisterNoisyReceiver();
         releaseMediaPlayer();
+        releaseAudioEffects();
         cleanupSeekableCacheFile();
         try {
             if (audioManager != null) {

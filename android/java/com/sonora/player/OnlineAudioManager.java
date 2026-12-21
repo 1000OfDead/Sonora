@@ -213,7 +213,7 @@ public class OnlineAudioManager {
         }
         String pId = identifyTrustedPlatformId(host);
         if ("lyrics_lrclib".equals(pId) || "lyrics_lrccx".equals(pId)) {
-            return "SonoraPlayer/1.9.50 (https://github.com/1000OfDead/Sonora)";
+            return "SonoraPlayer/1.9.51 (https://github.com/1000OfDead/Sonora)";
         }
         if ("bandcamp".equals(pId) || "archive".equals(pId)) {
             return NATIVE_APP_USER_AGENT;
@@ -5266,65 +5266,95 @@ public class OnlineAudioManager {
 
                 try (FileOutputStream fos = new FileOutputStream(tempFile)) {
                     if (!media.isHls) {
-                        HttpsURLConnection conn = openSafeHttpsConnection(
-                                media.directUrl, null, media.referer, true,
-                                DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_READ_TIMEOUT_MS
-                        );
-                        try {
-                            int code = conn.getResponseCode();
-                            if (code < 200 || code >= 300) {
-                                throw new IOException("Сервер вернул HTTP " + code);
-                            }
-                            long cl = conn.getContentLengthLong();
-                            if (cl > 0) estTotal = cl;
-                            try (InputStream in = conn.getInputStream()) {
-                                byte[] buf = new byte[16384];
-                                ByteArrayOutputStream headProbe = new ByteArrayOutputStream(2048);
-                                int n;
-                                boolean magicChecked = false;
-                                long lastEmitMs = 0L;
-                                while ((n = in.read(buf)) != -1) {
-                                    if (cancelFlag.get()) throw new InterruptedException();
-                                    if (!magicChecked) {
-                                        int copyLen = Math.min(n, 2048 - headProbe.size());
-                                        if (copyLen > 0) headProbe.write(buf, 0, copyLen);
-                                        if (headProbe.size() >= 512 || (estTotal > 0 && totalDownloaded + n >= estTotal)) {
-                                            magicChecked = true;
-                                            byte[] hb = headProbe.toByteArray();
-                                            String fmt = inspectMagicBytesFormat(hb, hb.length);
-                                            if (fmt == null) {
-                                                throw new IOException("Файл не прошёл проверку аудио-сигнатуры");
+                        ByteArrayOutputStream headProbe = new ByteArrayOutputStream(2048);
+                        boolean magicChecked = false;
+                        long lastEmitMs = 0L;
+                        int resumeAttempt = 0;
+                        while (true) {
+                            if (cancelFlag.get()) throw new InterruptedException();
+                            String rangeReq = (totalDownloaded > 0L && estTotal > totalDownloaded)
+                                    ? ("bytes=" + totalDownloaded + "-")
+                                    : null;
+                            HttpsURLConnection conn = openSafeHttpsConnection(
+                                    media.directUrl, rangeReq, media.referer, true,
+                                    DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_READ_TIMEOUT_MS
+                            );
+                            IOException streamErr = null;
+                            try {
+                                int code = conn.getResponseCode();
+                                if (rangeReq != null && code == 200) {
+                                    // Server ignored Range header -> restart temp file from byte 0
+                                    fos.getChannel().position(0L);
+                                    fos.getChannel().truncate(0L);
+                                    totalDownloaded = 0L;
+                                } else if (code < 200 || code >= 300) {
+                                    throw new IOException("Сервер вернул HTTP " + code);
+                                }
+                                if (totalDownloaded == 0L) {
+                                    long cl = conn.getContentLengthLong();
+                                    if (cl > 0) estTotal = cl;
+                                }
+                                try (InputStream in = conn.getInputStream()) {
+                                    byte[] buf = new byte[16384];
+                                    int n;
+                                    while ((n = in.read(buf)) != -1) {
+                                        if (cancelFlag.get()) throw new InterruptedException();
+                                        if (!magicChecked) {
+                                            int copyLen = Math.min(n, 2048 - headProbe.size());
+                                            if (copyLen > 0) headProbe.write(buf, 0, copyLen);
+                                            if (headProbe.size() >= 512 || (estTotal > 0 && totalDownloaded + n >= estTotal)) {
+                                                magicChecked = true;
+                                                byte[] hb = headProbe.toByteArray();
+                                                String fmt = inspectMagicBytesFormat(hb, hb.length);
+                                                if (fmt == null) {
+                                                    throw new IOException("Файл не прошёл проверку аудио-сигнатуры");
+                                                }
+                                                finalExt = fmt;
                                             }
-                                            finalExt = fmt;
+                                        }
+                                        fos.write(buf, 0, n);
+                                        totalDownloaded += n;
+                                        if (totalDownloaded > MAX_AUDIO_BYTES) {
+                                            throw new IOException("Превышен допустимый размер файла");
+                                        }
+                                        long now = System.currentTimeMillis();
+                                        if (now - lastEmitMs >= 110L) {
+                                            lastEmitMs = now;
+                                            long elapsedMs = Math.max(1L, (System.nanoTime() - startNs) / 1_000_000L);
+                                            long bps = (totalDownloaded * 1000L) / elapsedMs;
+                                            int pct = estTotal > 0 ? (int) Math.min(99L, (totalDownloaded * 100L) / estTotal) : 55;
+                                            emitProgress(taskId, platformName, "downloading",
+                                                    "Загрузка с " + platformName + " • " + finalExt.toUpperCase(Locale.US),
+                                                    pct, totalDownloaded, estTotal, bps, null);
                                         }
                                     }
-                                    fos.write(buf, 0, n);
-                                    totalDownloaded += n;
-                                    if (totalDownloaded > MAX_AUDIO_BYTES) {
-                                        throw new IOException("Превышен допустимый размер файла");
-                                    }
-                                    long now = System.currentTimeMillis();
-                                    if (now - lastEmitMs >= 110L) {
-                                        lastEmitMs = now;
-                                        long elapsedMs = Math.max(1L, (System.nanoTime() - startNs) / 1_000_000L);
-                                        long bps = (totalDownloaded * 1000L) / elapsedMs;
-                                        int pct = estTotal > 0 ? (int) Math.min(99L, (totalDownloaded * 100L) / estTotal) : 55;
-                                        emitProgress(taskId, platformName, "downloading",
-                                                "Загрузка с " + platformName + " • " + finalExt.toUpperCase(Locale.US),
-                                                pct, totalDownloaded, estTotal, bps, null);
-                                    }
+                                } catch (IOException ioe) {
+                                    streamErr = ioe;
                                 }
-                                if (!magicChecked) {
-                                    byte[] hb = headProbe.toByteArray();
-                                    String fmt = inspectMagicBytesFormat(hb, hb.length);
-                                    if (fmt == null) {
-                                        throw new IOException("Пустой или повреждённый аудиофайл");
-                                    }
-                                    finalExt = fmt;
-                                }
+                            } finally {
+                                conn.disconnect();
                             }
-                        } finally {
-                            conn.disconnect();
+
+                            boolean incompleteKnownLen = (estTotal > 0L && totalDownloaded < estTotal);
+                            if ((streamErr != null || incompleteKnownLen)
+                                    && totalDownloaded > 0L
+                                    && estTotal > totalDownloaded
+                                    && resumeAttempt < 3) {
+                                resumeAttempt++;
+                                continue;
+                            }
+                            if (streamErr != null) {
+                                throw streamErr;
+                            }
+                            if (!magicChecked) {
+                                byte[] hb = headProbe.toByteArray();
+                                String fmt = inspectMagicBytesFormat(hb, hb.length);
+                                if (fmt == null) {
+                                    throw new IOException("Пустой или повреждённый аудиофайл");
+                                }
+                                finalExt = fmt;
+                            }
+                            break;
                         }
                     } else {
                         if (media.initMapUrl != null) {
@@ -5336,9 +5366,10 @@ public class OnlineAudioManager {
                             if (fmt == null) {
                                 throw new IOException("Заголовок SoundCloud не прошёл проверку сигнатуры");
                             }
-                            byte[] patched = isMp4 ? patchInitMp4Duration(initRaw, durationHintMs) : initRaw;
-                            fos.write(patched);
-                            totalDownloaded += patched.length;
+                            // Do NOT pre-patch elst/tkhd duration on download: remuxFragmentedMp4ToStandardM4a
+                            // computes the exact sample-accurate duration from all segments without truncating tails!
+                            fos.write(initRaw);
+                            totalDownloaded += initRaw.length;
                         }
 
                         int totalSegs = media.segmentUrls.size();

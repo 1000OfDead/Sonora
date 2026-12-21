@@ -2,18 +2,54 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "1.9.50";
-window.SONORA_BUILD_NUMBER = 240;
-window.SONORA_REAL_BUILD_COUNT = 71;
+window.SONORA_APP_VERSION = "1.9.51";
+window.SONORA_BUILD_NUMBER = 241;
+window.SONORA_REAL_BUILD_COUNT = 72;
 window.SONORA_RELEASE_DATE = "21.12.2026";
 
 window.SONORA_CHANGELOG = [
   {
-    version: "1.9.50",
-    code: 240,
+    version: "1.9.51",
+    code: 241,
     date: "21 декабря 2026",
     tag: "Актуальный релиз",
     tagType: "current",
+    title: "Устранение обрывов концовки треков (полная доигровка аудио-буфера и PCM-тракт)",
+    titleEn: "Eliminated End-of-Track Cutoffs (Full Audio/Bluetooth Tail Drain & Clean PCM Path)",
+    summary:
+      "Полностью устранено обрезание последних долей секунды в конце треков: добавлена доигровка аппаратного буфера AudioFlinger и Bluetooth A2DP перед сбросом MediaPlayer, единая PCM аудио-сессия без усечения концовок аппаратным DSP Offload, прямое чтение через FileDescriptor и докачка обрывов соединения по HTTP Range.",
+    summaryEn:
+      "Eliminated abrupt end-of-track cutoffs by draining the full AudioFlinger & Bluetooth A2DP hardware tail buffer before MediaPlayer reset/seek, routing through a persistent software PCM audio session instead of vendor compressed DSP Offload, opening local files via direct FileDescriptor, and adding HTTP Range auto-resume on downloads.",
+    changes: [
+      {
+        type: "fix",
+        label: "Полная доигровка концовки трека в AudioFlinger и Bluetooth A2DP (420–780 мс)",
+        text: "Исправлен преждевременный вызов mediaPlayer.reset() / seekTo(0) в момент срабатывания OnCompletionListener, который сбрасывал ещё звучащий хвост аудио в буфере динамика и беспроводных наушников. Теперь плеер даёт аппаратному тракту полностью доиграть последнюю ноту и затухание.",
+        labelEn: "Full Hardware & Bluetooth A2DP Tail-Buffer Drain (420–780ms)",
+        textEn: "Fixed premature mediaPlayer.reset() / seekTo(0) inside OnCompletionListener that flushed the last 0.4–0.8s of audio still buffered in AudioFlinger and Bluetooth A2DP earbuds."
+      },
+      {
+        type: "fix",
+        label: "Единая PCM аудио-сессия без усечения VBR MP3/M4A аппаратным DSP Offload",
+        text: "Выделен постоянный идентификатор аудио-сессии на весь цикл работы сервиса с предварительной привязкой звукового тракта до prepareAsync(), что переводит декодирование в точный программный PCM без обрезки концовок VBR MP3/M4A на чипсетах Qualcomm / MediaTek и без щелчков пересоздания эквалайзера между треками.",
+        labelEn: "Persistent Software PCM Session Without Vendor DSP Offload Truncation",
+        textEn: "Pre-bound a persistent audioSessionId before prepareAsync() so MediaPlayer uses sample-accurate software MediaCodec PCM instead of buggy hardware compressed DSP Offload, eliminating VBR MP3/M4A tail truncation and inter-track DSP clicks."
+      },
+      {
+        type: "improved",
+        label: "Прямой FileDescriptor и докачка концовки скачиваемых треков по HTTP Range",
+        text: "Локальные треки открываются напрямую через файловый дескриптор ядра, в скачиваемых fMP4 убрана предварительная обрезка длительности до ремультиплексирования, а при сетевых сбоях в конце скачивания включена автоматическая докачка с оборванного байта (Range).",
+        labelEn: "Direct Kernel FileDescriptor & HTTP Range Download Tail Resume",
+        textEn: "Opened local tracks via direct kernel FileDescriptor, removed pre-remux duration capping on fMP4 downloads, and added automatic HTTP Range byte-resume if a download connection drops near EOF."
+      }
+    ]
+  },
+  {
+    version: "1.9.50",
+    code: 240,
+    date: "21 декабря 2026",
+    tag: "Предыдущий релиз",
+    tagType: "prev",
     title: "Исправление нажатия на плашку наушников (HyperOS) и круглой кнопки виджета",
     titleEn: "Headphone Pill Crash Fix (HyperOS MediaRouter2) & Full Round Widget Play Button",
     summary:
@@ -41,8 +77,8 @@ window.SONORA_CHANGELOG = [
     version: "1.9.49",
     code: 239,
     date: "20 декабря 2026",
-    tag: "Предыдущий релиз",
-    tagType: "prev",
+    tag: "Стабильная",
+    tagType: "stable",
     title: "Полный стек Bluetooth AVRCP 1.6 + MediaBrowserService для A9 Pro ANC и смарт-кейсов",
     titleEn: "Full Bluetooth AVRCP 1.6 + MediaBrowserService Stack for A9 Pro ANC & Smart Cases",
     summary:

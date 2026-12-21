@@ -16,9 +16,9 @@ const crypto = require("crypto");
 
 const PORT = Number(process.env.PORT || 3000);
 const WWW_ROOT = path.join(__dirname, "android", "assets", "www");
-const APK_PATH = fs.existsSync("/home/user/Sonora-v1.9.50.apk")
-  ? "/home/user/Sonora-v1.9.50.apk"
-  : path.join(__dirname, "dist", "Sonora-v1.9.50.apk");
+const APK_PATH = fs.existsSync("/home/user/Sonora-v1.9.51.apk")
+  ? "/home/user/Sonora-v1.9.51.apk"
+  : path.join(__dirname, "dist", "Sonora-v1.9.51.apk");
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -3094,18 +3094,19 @@ const server = http.createServer(async (req, res) => {
       sha256 = crypto.createHash("sha256").update(buf).digest("hex");
     }
     const manifest = {
-      versionName: "1.9.50",
-      versionCode: 240,
-      realBuildCount: 71,
-      title: "Исправление нажатия на плашку наушников (HyperOS) и круглой кнопки виджета",
-      summary: "Устранён системный сбой Xiaomi HyperOS при нажатии на плашку наушников в плеере (переход на MediaRouter2.showSystemOutputSwitcher) и полностью убрана обрезка круглой кнопки Play/Pause в домашнем виджете.",
+      versionName: "1.9.51",
+      versionCode: 241,
+      realBuildCount: 72,
+      title: "Устранение обрывов концовки треков (полная доигровка аудио-буфера и PCM-тракт)",
+      summary: "Полностью устранено обрезание концовок треков: добавлена доигровка буфера AudioFlinger и Bluetooth A2DP перед сбросом MediaPlayer, постоянная PCM аудио-сессия без усечения DSP Offload и автодокачка по HTTP Range.",
       notes: [
-        "Нажатие на плашку наушников открывает системный выбор вывода через MediaRouter2 без падения SettingsPanelActivity на Xiaomi HyperOS",
-        "В виджете рабочего стола (3×1 / 4×1 / 4×2) полностью устранена обрезка круглой кнопки Play/Pause сверху и снизу"
+        "Полная доигровка хвоста трека в буфере динамика и Bluetooth-наушников A2DP (420–780 мс) без преждевременного сброса MediaPlayer",
+        "Постоянная программная PCM аудио-сессия без обрезки концовок VBR MP3/M4A аппаратным DSP Offload и без щелчков между треками",
+        "Прямое чтение через FileDescriptor и автоматическая докачка концовки треков по HTTP Range при сетевых обрывах"
       ],
       sizeBytes,
       sha256,
-      apkUrl: "/Sonora-v1.9.50.apk",
+      apkUrl: "/Sonora-v1.9.51.apk",
       publishedAt: new Date().toISOString()
     };
     res.writeHead(200, {
@@ -3127,7 +3128,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {
       "Content-Type": MIME_MAP[".apk"],
       "Content-Length": stat.size,
-      "Content-Disposition": 'attachment; filename="Sonora-v1.9.50.apk"'
+      "Content-Disposition": 'attachment; filename="Sonora-v1.9.51.apk"'
     });
     fs.createReadStream(APK_PATH).pipe(res);
     return;
