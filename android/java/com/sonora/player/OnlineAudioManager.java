@@ -214,7 +214,7 @@ public class OnlineAudioManager {
         }
         String pId = identifyTrustedPlatformId(host);
         if ("lyrics_lrclib".equals(pId) || "lyrics_lrccx".equals(pId)) {
-            return "SonoraPlayer/1.9.53 (https://github.com/1000OfDead/Sonora)";
+            return "SonoraPlayer/1.9.54 (https://github.com/1000OfDead/Sonora)";
         }
         if ("bandcamp".equals(pId) || "archive".equals(pId)) {
             return NATIVE_APP_USER_AGENT;

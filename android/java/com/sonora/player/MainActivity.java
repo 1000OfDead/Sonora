@@ -244,7 +244,7 @@ public class MainActivity extends Activity {
         attachServiceListener(MusicService.getActiveInstance());
 
         handleIncomingIntent(getIntent());
-        webView.loadUrl("https://" + VIRTUAL_HOST + "/index.html?v=243");
+        webView.loadUrl("https://" + VIRTUAL_HOST + "/index.html?v=244");
         requestNotificationPermissionIfNeeded();
     }
 
@@ -1209,8 +1209,8 @@ public class MainActivity extends Activity {
         public String getPlatformInfo() {
             JSONObject o = new JSONObject();
             try {
-                String vName = "1.9.53";
-                int vCode = 243;
+                String vName = "1.9.54";
+                int vCode = 244;
                 try {
                     PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
                     if (pi.versionName != null && !pi.versionName.isEmpty()) {
@@ -1644,7 +1644,7 @@ public class MainActivity extends Activity {
                         conn.setConnectTimeout(10000);
                         conn.setReadTimeout(15000);
                         conn.setInstanceFollowRedirects(true);
-                        conn.setRequestProperty("User-Agent", "SonoraPlayer/1.9.53");
+                        conn.setRequestProperty("User-Agent", "SonoraPlayer/1.9.54");
                         try {
                             if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
                                 return readAllStreamBytes(conn.getInputStream());

@@ -2,18 +2,40 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "1.9.53";
-window.SONORA_BUILD_NUMBER = 243;
-window.SONORA_REAL_BUILD_COUNT = 74;
+window.SONORA_APP_VERSION = "1.9.54";
+window.SONORA_BUILD_NUMBER = 244;
+window.SONORA_REAL_BUILD_COUNT = 75;
 window.SONORA_RELEASE_DATE = "06.12.2026";
 
 window.SONORA_CHANGELOG = [
   {
-    version: "1.9.53",
-    code: 243,
+    version: "1.9.54",
+    code: 244,
     date: "06 декабря 2026",
     tag: "Актуальный релиз",
     tagType: "current",
+    title: "Увеличенный предпросмотр обложки по зажатию в поиске перед выбором",
+    titleEn: "Hold-to-Enlarge HD Cover Preview in Search Before Choosing",
+    summary:
+      "При зажатии любой иконки обложки в поиске («Обложка и теги → Найти в сети», а также в онлайн-поиске треков) открывается крупный HD-предпросмотр с точным разрешением, перелистыванием вариантов и кнопками «✓ Выбрать» и «✂ Кадр».",
+    summaryEn:
+      "Holding down any cover thumbnail in search ('Cover & Tags → Search Web' and online track search) opens a large full-resolution HD preview showing pixel dimensions, swipeable navigation between results, and instant 'Choose' / 'Crop' actions.",
+    changes: [
+      {
+        type: "new",
+        label: "Крупный HD-предпросмотр обложки при зажатии иконки в поиске",
+        text: "Зажмите любую миниатюру в сетке «Найти в сети» (или иконку трека в онлайн-поиске), чтобы рассмотреть обложку в полном размере с отображением источника и точного разрешения (например, `1000×1000`), перелистнуть соседние варианты свайпом или стрелками `‹` / `›` и сразу нажать «✓ Выбрать» или «✂ Кадр».",
+        labelEn: "Hold-to-Zoom Full-Resolution Cover Preview",
+        textEn: "Hold down any cover thumbnail in 'Search Web' (or track cover in online search) to inspect it large in full HD with live pixel dimensions, swipe across adjacent results, and tap 'Choose' or 'Crop' directly."
+      }
+    ]
+  },
+  {
+    version: "1.9.53",
+    code: 243,
+    date: "06 декабря 2026",
+    tag: "Предыдущий релиз",
+    tagType: "prev",
     title: "Прямое вшивание обложек и тегов внутрь аудиофайлов без хранения в памяти приложения",
     titleEn: "Direct Cover & Tag Embedding Inside Audio Files Without App Storage Bloat",
     summary:

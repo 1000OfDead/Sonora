@@ -4099,7 +4099,307 @@
     }
   }
 
+  let _coverZoomKeyHandler = null;
+
+  function isCoverZoomOpen() {
+    return !!document.getElementById("sonora-cover-zoom-overlay");
+  }
+
+  function closeCoverZoomLightbox() {
+    const existing = document.getElementById("sonora-cover-zoom-overlay");
+    if (existing) existing.remove();
+    if (_coverZoomKeyHandler) {
+      window.removeEventListener("keydown", _coverZoomKeyHandler, true);
+      _coverZoomKeyHandler = null;
+    }
+  }
+
+  function bindHoldToEnlargeCover(el, onHold, holdMs = 270) {
+    if (!el || typeof onHold !== "function") return;
+    let holdTimer = null;
+    let startX = 0;
+    let startY = 0;
+    let holdFired = false;
+
+    const clearHold = () => {
+      if (holdTimer) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+    };
+
+    el.addEventListener("contextmenu", (ev) => {
+      ev.preventDefault();
+    });
+
+    el.addEventListener(
+      "click",
+      (ev) => {
+        if (el.__suppressClickUntil && performance.now() < el.__suppressClickUntil) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          el.__suppressClickUntil = 0;
+        }
+      },
+      true
+    );
+
+    el.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      clearHold();
+      holdFired = false;
+      startX = ev.clientX;
+      startY = ev.clientY;
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        holdFired = true;
+        el.__suppressClickUntil = performance.now() + 900;
+        haptic();
+        onHold();
+      }, holdMs);
+    });
+
+    el.addEventListener("pointermove", (ev) => {
+      if (!holdTimer) return;
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 10) {
+        clearHold();
+      }
+    });
+
+    const endHold = () => {
+      clearHold();
+      if (holdFired) {
+        el.__suppressClickUntil = performance.now() + 500;
+        holdFired = false;
+      }
+    };
+    el.addEventListener("pointerup", endHold);
+    el.addEventListener("pointercancel", endHold);
+    el.addEventListener("pointerleave", clearHold);
+  }
+
+  function upgradePreviewArtUrl(url) {
+    if (!url || typeof url !== "string") return "";
+    return url
+      .replace(/\/100x100bb\./i, "/600x600bb.")
+      .replace(/\/250x250-000000-80-0-0\./i, "/1000x1000-000000-80-0-0.")
+      .replace(/-large\.(jpg|jpeg|png)/i, "-t500x500.$1");
+  }
+
+  function openCoverZoomLightbox(opts) {
+    const items = Array.isArray(opts && opts.items) ? opts.items.filter((x) => x && (x.artUrl || x.thumbUrl)) : [];
+    if (items.length === 0) return;
+    closeCoverZoomLightbox();
+
+    let curIdx = Math.max(0, Math.min(items.length - 1, Number(opts.startIndex) || 0));
+    let busy = false;
+    const en = isAppEnglish();
+
+    const overlay = document.createElement("div");
+    overlay.id = "sonora-cover-zoom-overlay";
+    overlay.className = "cover-zoom-overlay";
+
+    const renderSlide = () => {
+      const it = items[curIdx] || items[0];
+      const hdSrc = upgradePreviewArtUrl(it.artUrl || it.thumbUrl || "");
+      const thumbSrc = it.thumbUrl || hdSrc;
+      const srcName = it.source || it.platformName || "HD";
+      const mainTitle = it.title || it.album || (en ? "Cover Preview" : "Предпросмотр обложки");
+      const subLine = [it.artist, it.album && it.album !== it.title ? it.album : ""]
+        .filter(Boolean)
+        .join(" • ");
+      const hasMulti = items.length > 1;
+      const pickText =
+        opts.selectLabel || (en ? "✓ Choose Cover" : "✓ Выбрать");
+
+      overlay.innerHTML = `
+        <div class="cover-zoom-card" role="dialog" aria-modal="true">
+          <div class="cover-zoom-top">
+            <span class="cover-zoom-badge" id="cz-dim-badge">${escapeHtml(srcName)}</span>
+            ${
+              hasMulti
+                ? `<span class="cover-zoom-counter">${curIdx + 1} / ${items.length}</span>`
+                : ""
+            }
+            <button type="button" class="cover-zoom-close-x" id="cz-btn-close-x" title="${
+              en ? "Close" : "Закрыть"
+            }">✕</button>
+          </div>
+
+          <div class="cover-zoom-stage" id="cz-stage">
+            <img class="cz-thumb-bg" src="${escapeHtml(thumbSrc)}" alt="" />
+            <img class="cz-hd-img" id="cz-hd-img" src="${escapeHtml(hdSrc)}" alt="" />
+            ${
+              hasMulti
+                ? `
+                  <button type="button" class="cover-zoom-nav prev" id="cz-nav-prev" aria-label="Previous">‹</button>
+                  <button type="button" class="cover-zoom-nav next" id="cz-nav-next" aria-label="Next">›</button>
+                `
+                : ""
+            }
+          </div>
+
+          <div class="cover-zoom-meta">
+            <div class="cover-zoom-title">${escapeHtml(mainTitle)}</div>
+            ${subLine ? `<div class="cover-zoom-sub">${escapeHtml(subLine)}</div>` : ""}
+          </div>
+
+          <div class="cover-zoom-actions">
+            <button type="button" class="pill-btn" id="cz-btn-cancel">${
+              en ? "Close" : "Закрыть"
+            }</button>
+            ${
+              typeof opts.onCrop === "function"
+                ? `<button type="button" class="pill-btn" id="cz-btn-crop">✂ ${
+                    en ? "Crop" : "Кадр"
+                  }</button>`
+                : ""
+            }
+            ${
+              typeof opts.onSelect === "function"
+                ? `<button type="button" class="pill-btn cz-pick-btn" id="cz-btn-pick">${escapeHtml(
+                    pickText
+                  )}</button>`
+                : ""
+            }
+          </div>
+        </div>
+      `;
+
+      const hdImg = overlay.querySelector("#cz-hd-img");
+      const dimBadge = overlay.querySelector("#cz-dim-badge");
+      if (hdImg && dimBadge) {
+        const updateDims = () => {
+          if (hdImg.naturalWidth > 0 && hdImg.naturalHeight > 0) {
+            dimBadge.textContent = `${srcName} • ${hdImg.naturalWidth}×${hdImg.naturalHeight}`;
+          }
+        };
+        if (hdImg.complete) updateDims();
+        hdImg.addEventListener("load", updateDims, { once: true });
+      }
+
+      overlay.querySelector("#cz-btn-close-x")?.addEventListener("click", () => {
+        haptic();
+        closeCoverZoomLightbox();
+      });
+      overlay.querySelector("#cz-btn-cancel")?.addEventListener("click", () => {
+        haptic();
+        closeCoverZoomLightbox();
+      });
+
+      const stepSlide = (delta) => {
+        if (busy || items.length <= 1) return;
+        haptic();
+        curIdx = (curIdx + delta + items.length) % items.length;
+        renderSlide();
+      };
+      overlay.querySelector("#cz-nav-prev")?.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        stepSlide(-1);
+      });
+      overlay.querySelector("#cz-nav-next")?.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        stepSlide(1);
+      });
+
+      const stage = overlay.querySelector("#cz-stage");
+      if (stage && hasMulti) {
+        let sx = 0;
+        let sy = 0;
+        let tracking = false;
+        stage.addEventListener("touchstart", (ev) => {
+          ev.stopPropagation();
+          if (ev.touches.length === 1) {
+            sx = ev.touches[0].clientX;
+            sy = ev.touches[0].clientY;
+            tracking = true;
+          }
+        }, { passive: true });
+        stage.addEventListener("touchend", (ev) => {
+          ev.stopPropagation();
+          if (!tracking || !ev.changedTouches.length) return;
+          tracking = false;
+          const dx = ev.changedTouches[0].clientX - sx;
+          const dy = ev.changedTouches[0].clientY - sy;
+          if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+            stepSlide(dx < 0 ? 1 : -1);
+          }
+        }, { passive: true });
+      }
+
+      overlay.querySelector("#cz-btn-pick")?.addEventListener("click", async (ev) => {
+        if (busy || typeof opts.onSelect !== "function") return;
+        busy = true;
+        haptic();
+        const btn = ev.currentTarget;
+        const origTxt = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = en ? "⏳ Loading..." : "⏳ Загрузка...";
+        try {
+          const ok = await opts.onSelect(it, curIdx);
+          if (ok !== false) {
+            closeCoverZoomLightbox();
+          } else {
+            btn.disabled = false;
+            btn.textContent = origTxt;
+          }
+        } finally {
+          busy = false;
+        }
+      });
+
+      overlay.querySelector("#cz-btn-crop")?.addEventListener("click", async (ev) => {
+        if (busy || typeof opts.onCrop !== "function") return;
+        busy = true;
+        haptic();
+        const btn = ev.currentTarget;
+        const origTxt = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = "⏳";
+        try {
+          const ok = await opts.onCrop(it, curIdx);
+          if (ok !== false) {
+            closeCoverZoomLightbox();
+          } else {
+            btn.disabled = false;
+            btn.textContent = origTxt;
+          }
+        } finally {
+          busy = false;
+        }
+      });
+    };
+
+    overlay.addEventListener("click", (ev) => {
+      if (ev.target === overlay && !busy) {
+        closeCoverZoomLightbox();
+      }
+    });
+
+    _coverZoomKeyHandler = (ev) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeCoverZoomLightbox();
+      } else if (ev.key === "ArrowLeft" && items.length > 1) {
+        curIdx = (curIdx - 1 + items.length) % items.length;
+        renderSlide();
+      } else if (ev.key === "ArrowRight" && items.length > 1) {
+        curIdx = (curIdx + 1) % items.length;
+        renderSlide();
+      }
+    };
+    window.addEventListener("keydown", _coverZoomKeyHandler, true);
+
+    renderSlide();
+    document.body.appendChild(overlay);
+  }
+
   window.handleAndroidBack = function () {
+    if (isCoverZoomOpen()) {
+      closeCoverZoomLightbox();
+      return true;
+    }
     if (state.volPopoverOpen) {
       setVolPopoverOpen(false);
       return true;
@@ -9311,11 +9611,33 @@
     });
 
     resultsWrap.querySelectorAll("[data-preview-cover-idx]").forEach((cov) => {
+      const idx = parseInt(cov.dataset.previewCoverIdx, 10);
+      const item = items[idx];
       cov.addEventListener("click", () => {
         haptic();
-        const item = items[parseInt(cov.dataset.previewCoverIdx, 10)];
         if (item) toggleScPreview(item);
       });
+      if (item && item.artUrl) {
+        bindHoldToEnlargeCover(cov, () => {
+          openCoverZoomLightbox({
+            items: [
+              {
+                artUrl: upgradePreviewArtUrl(item.artUrl),
+                thumbUrl: item.artUrl,
+                title: item.title,
+                artist: item.artist,
+                source: item.platformName || item.platform || "Online"
+              }
+            ],
+            startIndex: 0,
+            selectLabel: isAppEnglish() ? "⬇ Download Track" : "⬇ Скачать трек",
+            onSelect: async () => {
+              startTrackDownload(item);
+              return true;
+            }
+          });
+        });
+      }
     });
 
     resultsWrap.querySelectorAll("[data-start-dl-idx]").forEach((btn) => {
@@ -12452,6 +12774,7 @@
   }
 
   function closeModal() {
+    closeCoverZoomLightbox();
     state.activeModal = null;
     state.pendingEditCoverUrl = undefined;
     state.pendingEditRawCoverUrl = undefined;
@@ -13359,6 +13682,14 @@
         }
 
         hostEl.innerHTML = `
+          <div class="online-cover-hint">
+            <span>${
+              en
+                ? "Tap — select • Hold — view larger"
+                : "Нажмите — выбрать • Зажмите — увеличить"
+            }</span>
+            <span>${ocp.items.length}</span>
+          </div>
           <div class="online-cover-grid">
             ${ocp.items
               .map((it, idx) => {
@@ -13384,34 +13715,75 @@
           </div>
         `;
 
+        const applyOnlineCoverCandidate = async (item, tileEl, openCropAfter) => {
+          if (!item || !item.artUrl) return false;
+          if (tileEl) tileEl.classList.add("loading");
+          const fetched = await requestOnlineCoverDataUrl(item.artUrl);
+          if (tileEl) tileEl.classList.remove("loading");
+          if (!fetched || !fetched.ok || !(fetched.squareDataUrl || fetched.rawDataUrl)) {
+            showToast(
+              (fetched && fetched.error) ||
+                (isAppEnglish() ? "Failed to load cover image" : "Не удалось загрузить эту обложку")
+            );
+            return false;
+          }
+          const rawUrl = fetched.rawDataUrl || fetched.squareDataUrl;
+          const sqUrl = fetched.squareDataUrl || fetched.rawDataUrl;
+          ocp.selectedId = item.id;
+          hostEl.querySelectorAll(".online-cover-tile").forEach((b) => {
+            const bIdx = parseInt(b.dataset.ocIdx, 10);
+            b.classList.toggle("selected", ocp.items[bIdx] === item);
+          });
+          if (openCropAfter) {
+            captureEditDraft();
+            state.pendingEditRawCoverUrl = rawUrl;
+            state.coverPickContext = {
+              mode: "editForm",
+              trackIds: tracks.map((t) => t.id),
+              playlistId: null,
+              rawDataUrl: rawUrl
+            };
+            openModal("coverCropConfirm");
+            return true;
+          }
+          state.pendingEditCoverUrl = sqUrl;
+          state.pendingEditRawCoverUrl = rawUrl;
+          refreshEditPreviewBox();
+          showToast(
+            isAppEnglish()
+              ? "✓ Cover selected — tap 'Save Changes'"
+              : "✓ Обложка выбрана — нажмите «Сохранить изменения»"
+          );
+          return true;
+        };
+
         hostEl.querySelectorAll(".online-cover-tile[data-oc-idx]").forEach((tile) => {
+          const idx = parseInt(tile.dataset.ocIdx, 10);
           tile.addEventListener("click", async () => {
-            const idx = parseInt(tile.dataset.ocIdx, 10);
             const item = ocp.items[idx];
             if (!item || !item.artUrl || tile.classList.contains("loading")) return;
             haptic();
-            tile.classList.add("loading");
-            const fetched = await requestOnlineCoverDataUrl(item.artUrl);
-            tile.classList.remove("loading");
-            if (!fetched || !fetched.ok || !(fetched.squareDataUrl || fetched.rawDataUrl)) {
-              showToast(
-                (fetched && fetched.error) ||
-                  (isAppEnglish() ? "Failed to load cover image" : "Не удалось загрузить эту обложку")
-              );
-              return;
-            }
-            state.pendingEditCoverUrl = fetched.squareDataUrl || fetched.rawDataUrl;
-            state.pendingEditRawCoverUrl = fetched.rawDataUrl || fetched.squareDataUrl;
-            ocp.selectedId = item.id;
-            hostEl.querySelectorAll(".online-cover-tile").forEach((b) => {
-              b.classList.toggle("selected", b === tile);
+            await applyOnlineCoverCandidate(item, tile, false);
+          });
+
+          bindHoldToEnlargeCover(tile, () => {
+            openCoverZoomLightbox({
+              items: ocp.items,
+              startIndex: idx,
+              selectLabel: isAppEnglish() ? "✓ Choose Cover" : "✓ Выбрать",
+              onSelect: async (chosenItem, chosenIdx) => {
+                const targetTile = hostEl.querySelector(
+                  `.online-cover-tile[data-oc-idx="${chosenIdx}"]`
+                );
+                return applyOnlineCoverCandidate(chosenItem, targetTile, false);
+              },
+              onCrop: async (chosenItem, chosenIdx) => {
+                const targetTile = hostEl.querySelector(
+                  `.online-cover-tile[data-oc-idx="${chosenIdx}"]`
+                );
+                return applyOnlineCoverCandidate(chosenItem, targetTile, true);
+              }
             });
-            refreshEditPreviewBox();
-            showToast(
-              isAppEnglish()
-                ? "✓ Cover selected — tap Save Changes below"
-                : "✓ Обложка выбрана — нажмите «Сохранить изменения»"
-            );
           });
         });
       };
@@ -13626,9 +13998,26 @@
       document
         .getElementById("btn-pick-cover")
         ?.addEventListener("click", startCoverPickFromEdit);
-      document
-        .getElementById("edit-cover-preview-box")
-        ?.addEventListener("click", startCoverPickFromEdit);
+      const editPrevBoxEl = document.getElementById("edit-cover-preview-box");
+      editPrevBoxEl?.addEventListener("click", startCoverPickFromEdit);
+      if (editPrevBoxEl) {
+        bindHoldToEnlargeCover(editPrevBoxEl, () => {
+          const effArt = getEffectiveEditArtUrl();
+          if (!effArt || effArt === "__none__") return;
+          openCoverZoomLightbox({
+            items: [
+              {
+                artUrl: state.pendingEditRawCoverUrl || effArt,
+                thumbUrl: effArt,
+                title: document.getElementById("edit-inp-title")?.value.trim() || first.title,
+                artist: document.getElementById("edit-inp-artist")?.value.trim() || first.artist,
+                source: isAppEnglish() ? "Current Cover" : "Текущая обложка"
+              }
+            ],
+            startIndex: 0
+          });
+        });
+      }
 
       document
         .getElementById("btn-online-cover")
@@ -15102,7 +15491,7 @@
         );
       });
     } else if (type === "aboutUs") {
-      const appVer = window.SONORA_APP_VERSION || "1.9.53";
+      const appVer = window.SONORA_APP_VERSION || "1.9.54";
       const buildNum =
         window.SONORA_REAL_BUILD_COUNT ||
         (Array.isArray(window.SONORA_CHANGELOG) ? window.SONORA_CHANGELOG.length : 64);

@@ -16,9 +16,9 @@ const crypto = require("crypto");
 
 const PORT = Number(process.env.PORT || 3000);
 const WWW_ROOT = path.join(__dirname, "android", "assets", "www");
-const APK_PATH = fs.existsSync("/home/user/Sonora-v1.9.53.apk")
-  ? "/home/user/Sonora-v1.9.53.apk"
-  : path.join(__dirname, "dist", "Sonora-v1.9.53.apk");
+const APK_PATH = fs.existsSync("/home/user/Sonora-v1.9.54.apk")
+  ? "/home/user/Sonora-v1.9.54.apk"
+  : path.join(__dirname, "dist", "Sonora-v1.9.54.apk");
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -3315,9 +3315,9 @@ const server = http.createServer(async (req, res) => {
       sha256 = crypto.createHash("sha256").update(buf).digest("hex");
     }
     const manifest = {
-      versionName: "1.9.53",
-      versionCode: 243,
-      realBuildCount: 74,
+      versionName: "1.9.54",
+      versionCode: 244,
+      realBuildCount: 75,
       title: "Прямое вшивание обложек и тегов внутрь аудиофайлов без хранения в памяти приложения",
       summary: "Выбранные из галереи, найденные онлайн и восстановленные обложки, а также отредактированные теги теперь вшиваются напрямую внутрь самих аудиофайлов (MP3, M4A/MP4, FLAC, OGG Vorbis, OPUS, WAV) и не занимают память приложения.",
       notes: [
@@ -3327,7 +3327,7 @@ const server = http.createServer(async (req, res) => {
       ],
       sizeBytes,
       sha256,
-      apkUrl: "/Sonora-v1.9.53.apk",
+      apkUrl: "/Sonora-v1.9.54.apk",
       publishedAt: new Date().toISOString()
     };
     res.writeHead(200, {
@@ -3349,7 +3349,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {
       "Content-Type": MIME_MAP[".apk"],
       "Content-Length": stat.size,
-      "Content-Disposition": 'attachment; filename="Sonora-v1.9.53.apk"'
+      "Content-Disposition": 'attachment; filename="Sonora-v1.9.54.apk"'
     });
     fs.createReadStream(APK_PATH).pipe(res);
     return;
