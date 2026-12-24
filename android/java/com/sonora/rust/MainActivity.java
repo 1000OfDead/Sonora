@@ -1,4 +1,4 @@
-package com.sonora.player;
+package com.sonora.rust;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
@@ -1938,14 +1938,14 @@ public class MainActivity extends Activity {
                     pendingBackupExportTempFile = tmp;
                     String safeName = (suggestedFileName != null && !suggestedFileName.trim().isEmpty())
                             ? suggestedFileName.trim()
-                            : "Sonora_Backup.zip";
+                            : "SonoraRust_Backup.zip";
                     Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                     intent.addCategory(Intent.CATEGORY_OPENABLE);
                     intent.setType("application/zip");
                     intent.putExtra(Intent.EXTRA_TITLE, safeName);
                     startActivityForResult(intent, REQ_CREATE_BACKUP_ZIP);
                 } catch (Throwable err) {
-                    emitBackupErrorToWeb("export_error", err.getMessage());
+                    emitBackupErrorToWeb("import_or_export_error", err.getMessage());
                 }
             });
         }
@@ -2180,12 +2180,105 @@ public class MainActivity extends Activity {
             if (svc == null) return;
             try {
                 JSONArray arr = new JSONArray(bandsJson);
-                int[] bands = new int[5];
-                for (int i = 0; i < Math.min(5, arr.length()); i++) {
+                int n = Math.min(10, arr.length());
+                int[] bands = new int[Math.max(5, n)];
+                for (int i = 0; i < n; i++) {
                     bands[i] = arr.optInt(i, 0);
                 }
                 svc.setEqualizerSettings(enabled, bands, bassPercent);
             } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public void setRustStudioDsp(
+                boolean enabled,
+                String bandsJson,
+                float preampDb,
+                int bassPercent,
+                int stereoWidthPercent,
+                int crossfeedPercent,
+                boolean limiterEnabled
+        ) {
+            int[] bands = new int[10];
+            try {
+                if (bandsJson != null && !bandsJson.isEmpty()) {
+                    JSONArray arr = new JSONArray(bandsJson);
+                    int n = Math.min(10, arr.length());
+                    bands = new int[Math.max(5, n)];
+                    for (int i = 0; i < n; i++) {
+                        bands[i] = arr.optInt(i, 0);
+                    }
+                }
+            } catch (Exception ignored) {}
+            RustCore.configureDspSafe(
+                    enabled,
+                    bands,
+                    preampDb,
+                    bassPercent,
+                    stereoWidthPercent,
+                    crossfeedPercent,
+                    limiterEnabled
+            );
+            MusicService svc = getServiceOrActive();
+            if (svc != null) {
+                svc.setRustStudioDspSettings(
+                        enabled,
+                        bands,
+                        preampDb,
+                        bassPercent,
+                        stereoWidthPercent,
+                        crossfeedPercent,
+                        limiterEnabled
+                );
+            }
+        }
+
+        @JavascriptInterface
+        public String getRustSpectrumJson(int count) {
+            MusicService svc = getServiceOrActive();
+            boolean playing = svc != null && svc.isPlaying();
+            int n = Math.max(8, Math.min(32, count));
+            float[] spec = RustCore.getSpectrumSafe(n, playing);
+            if (spec == null || spec.length < n) {
+                return "";
+            }
+            StringBuilder sb = new StringBuilder(n * 6 + 32);
+            sb.append("{\"bars\":[");
+            for (int i = 0; i < n; i++) {
+                if (i > 0) sb.append(',');
+                int milli = Math.round(spec[i] * 1000.0f);
+                sb.append(milli / 1000).append('.').append(String.format(java.util.Locale.US, "%03d", Math.abs(milli % 1000)));
+            }
+            float bass = spec.length > n ? spec[n] : 0.0f;
+            float peak = spec.length > n + 1 ? spec[n + 1] : 0.0f;
+            sb.append("],\"bass\":").append(String.format(java.util.Locale.US, "%.3f", bass));
+            sb.append(",\"peak\":").append(String.format(java.util.Locale.US, "%.3f", peak)).append('}');
+            return sb.toString();
+        }
+
+        @JavascriptInterface
+        public String getRustTelemetryJson() {
+            return RustCore.getTelemetryJsonSafe();
+        }
+
+        @JavascriptInterface
+        public int loadRustSearchIndex(String tsvPayload) {
+            if (!RustCore.isLoaded() || tsvPayload == null) return 0;
+            try {
+                return RustCore.nativeLoadSearchIndex(tsvPayload);
+            } catch (Throwable ignored) {
+                return 0;
+            }
+        }
+
+        @JavascriptInterface
+        public String searchRustTracks(String query, int limit) {
+            if (!RustCore.isLoaded() || query == null) return "";
+            try {
+                return RustCore.nativeSearchTracks(query, Math.max(1, limit));
+            } catch (Throwable ignored) {
+                return "";
+            }
         }
 
         @JavascriptInterface
@@ -2768,15 +2861,32 @@ public class MainActivity extends Activity {
                     }
 
                     String existingLyrics = MediaScanner.extractEmbeddedLyrics(getApplicationContext(), canonicalUriStr);
-                    File taggedOut = onlineManager.rewriteExistingAudioFileTagsAndCover(
+                    byte[] rawCovBytes = (effectiveArt != null) ? effectiveArt.jpegBytes : null;
+
+                    // 1. Prefer Ultra-Low-RAM 64 KB Streaming Rust Tag/Cover Engine (< 128 KB RAM even on 250 MB FLAC!)
+                    File taggedOut = RustCore.tryRewriteAudioTagsStreaming(
                             srcTmp,
+                            getCacheDir(),
                             job.fileName,
                             job.title,
                             job.artist,
                             job.album,
-                            effectiveArt,
-                            existingLyrics
+                            existingLyrics,
+                            rawCovBytes
                     );
+
+                    // 2. Fallback to JVM container muxer for MP4/M4A stco/co64 or Ogg/Opus pages
+                    if (taggedOut == null || !taggedOut.exists() || taggedOut.length() < 44L) {
+                        taggedOut = onlineManager.rewriteExistingAudioFileTagsAndCover(
+                                srcTmp,
+                                job.fileName,
+                                job.title,
+                                job.artist,
+                                job.album,
+                                effectiveArt,
+                                existingLyrics
+                        );
+                    }
                     if (taggedOut == null || !taggedOut.exists() || taggedOut.length() < 44L) {
                         if (taggedOut != null && taggedOut.exists()) {
                             //noinspection ResultOfMethodCallIgnored

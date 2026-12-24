@@ -2,38 +2,117 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "1.9.57";
-window.SONORA_BUILD_NUMBER = 247;
-window.SONORA_REAL_BUILD_COUNT = 78;
+window.SONORA_APP_VERSION = "2.0.2-rs";
+window.SONORA_BUILD_NUMBER = 302;
+window.SONORA_REAL_BUILD_COUNT = 3;
 window.SONORA_RELEASE_DATE = "06.12.2026";
 
 window.SONORA_CHANGELOG = [
   {
-    version: "1.9.57",
-    code: 247,
+    version: "2.0.2-rs",
+    code: 302,
     date: "06 декабря 2026",
-    tag: "Актуальный релиз",
+    tag: "Sonora Rust",
     tagType: "current",
-    title: "Универсальный экспорт и импорт медиатеки, обложек, статистики и настроек (Sonora ↔ SonoraRust)",
-    titleEn: "Universal Backup, Cover-Pack & Cross-Edition Migration (Sonora ↔ SonoraRust)",
+    title: "Публикация SonoraRust в GitHub + Универсальный экспорт и импорт (треки, иконки для треков без обложек, статистика и настройки)",
+    titleEn: "GitHub Publication + Universal Export & Import (Tracks, Missing Covers Pack, Stats & Settings)",
     summary:
-      "В раздел «Настройки → Файлы» добавлена потоковая система экспорта и импорта (.zip): перенос времени прослушивания, избранного, плейлистов, настроек и эквалайзера, сохранение всех обложек просто картинками или отдельным пакетом для треков без обложек, а также сохранение самих аудиофайлов по желанию.",
+      "В «Настройки → Файлы» добавлена потоковая система переноса данных между обычной Sonora и SonoraRust: перенос времени прослушивания, избранного, плейлистов и настроек (авто-адаптация 5↔10 полос эквалайзера), подстановка иконок только тем трекам, у которых в SonoraRust ещё нет обложек, сохранение всех обложек просто картинками (.zip) и включение самих аудиофайлов по желанию.",
     summaryEn:
-      "Added streaming .zip export & import in Settings → Files: transfer listen time, favorites, playlists, settings & EQ, export all covers as standalone images or as a cover-pack for tracks missing artwork, plus optional audio track bundling.",
+      "Added streaming cross-edition export & import in Settings → Files: transfer listen time, favorites, playlists & settings (5↔10 band EQ adaptation), fill covers strictly for tracks missing artwork on SonoraRust, save standalone cover image ZIPs, and optionally bundle audio tracks.",
     changes: [
       {
         type: "new",
-        label: "Полный перенос данных между Sonora и SonoraRust (с треками или без них)",
-        text: "Если ваши треки уже лежат на телефоне, достаточно сохранить лёгкий пакет переноса (.zip без дублирования музыки) — при импорте плеер сам найдёт треки по имени файла, названию и исполнителю и восстановит время прослушивания, счётчики, избранное, плейлисты, тексты песен и настройки (включая перевод 5-полосного и 10-полосного эквалайзера). При желании можно включить и сохранение самих аудиофайлов.",
-        labelEn: "Seamless Cross-Edition Migration With Optional Audio Bundling",
-        textEn: "Migrate listen time, play counts, favorites, playlists, lyrics, and settings (including 5-band ↔ 10-band EQ adaptation) across Sonora and SonoraRust with smart track matching and optional streaming audio bundling."
+        label: "Быстрый перенос на SonoraRust без повторного копирования музыки",
+        text: "Если ваши треки уже лежат на телефоне, достаточно сохранить лёгкий пакет переноса (.zip без аудиофайлов) в обычной Sonora и импортировать его в SonoraRust — плеер сам сопоставит треки по имени файла, названию и исполнителю и перенесёт время прослушивания, счётчики, избранное, плейлисты, тексты песен и настройки (или при желании перенесёт и сами аудиофайлы).",
+        labelEn: "Instant Migration to SonoraRust Without Duplicating Music",
+        textEn: "Migrate listen time, play counts, favorites, playlists, lyrics, and settings from Sonora to SonoraRust by matching existing tracks on device (or optionally bundle audio files too)."
       },
       {
         type: "new",
-        label: "Два специальных режима сохранения обложек (иконок) треков",
-        text: "Можно либо выгрузить все иконки треков и плейлистов обычными картинками (.zip «Исполнитель - Трек.jpg») просто на память, либо сохранить компактный файл иконок и при импорте включить режим «Только где ещё нет обложек», чтобы аккуратно заполнить пустые обложки в SonoraRust, не трогая уже имеющиеся.",
-        labelEn: "Standalone Cover Archive & Missing-Covers-Only Smart Import",
-        textEn: "Save all track/playlist covers as clean image files (.zip) or export a cover-pack that fills artwork strictly on target tracks that do not yet have covers."
+        label: "Пакет обложек для треков без обложек + архив иконок картинками (.zip)",
+        text: "Поддержаны оба сценария работы с иконками: сохранение всех обложек в виде чистых JPEG/PNG картинок («Исполнитель - Трек.jpg») просто на память и умный импорт обложек только для тех треков на SonoraRust, у которых ещё нет своей обложки.",
+        labelEn: "Missing-Covers-Only Smart Import & Standalone Cover ZIP",
+        textEn: "Save all covers as clean standalone images (.zip) or import a cover-pack strictly onto tracks in SonoraRust that do not yet have artwork."
+      },
+      {
+        type: "new",
+        label: "Собственный канал OTA-обновлений SonoraRust на GitHub (ветка rust)",
+        text: "SonoraRust проверяет обновления по отдельному манифесту ветки rust на GitHub (1000OfDead/Sonora), не пересекаясь с обычной версией Sonora.",
+        labelEn: "Dedicated GitHub OTA Update Channel (rust branch)",
+        textEn: "SonoraRust checks updates via its dedicated rust-branch manifest on GitHub without colliding with mainline Sonora."
+      }
+    ]
+  },
+  {
+    version: "2.0.1-rs",
+    code: 301,
+    date: "06 декабря 2026",
+    tag: "Фикс звука",
+    tagType: "fixed",
+    title: "Исправление воспроизведения всех локальных треков в Rust-движке (дублирование файловых дескрипторов и WAV/PCM)",
+    titleEn: "Fix Playback of All Local Tracks in Rust Engine (FD Duplication & Raw WAV/PCM)",
+    summary:
+      "Исправлено закрытие файлового дескриптора до старта фонового потока декодера MediaExtractor (теперь HybridRustPlayer синхронно дублирует дескриптор через ParcelFileDescriptor.dup), добавлено прямое декодирование несжатых WAV (audio/raw) и предварительный прогрев первого кадра с бесшовным резервом MediaPlayer.",
+    summaryEn:
+      "Fixed FileDescriptor closing before async MediaExtractor start via synchronous ParcelFileDescriptor.dup(fd), added direct raw WAV PCM extraction, and first-frame pre-roll with seamless MediaPlayer fallback.",
+    changes: [
+      {
+        type: "fix",
+        label: "Синхронное дублирование файловых дескрипторов (ParcelFileDescriptor.dup)",
+        text: "Исправлена причина, по которой треки не стартовали в 2.0.0-rs: системный загрузчик закрывал исходный дескриптор контента сразу после setDataSource, ещё до запуска асинхронного потока декодирования Rust PCM. Теперь HybridRustPlayer мгновенно клонирует дескриптор ядра и удерживает его открытым на всё время проигрывания.",
+        labelEn: "Synchronous FileDescriptor Duplication",
+        textEn: "HybridRustPlayer now immediately duplicates incoming FileDescriptors via ParcelFileDescriptor.dup(fd) inside setDataSource so async MediaExtractor decoding never hits a closed descriptor."
+      },
+      {
+        type: "imp",
+        label: "Нативное воспроизведение WAV (audio/raw) и всех форматов 8/16/24/32-bit/Float PCM",
+        text: "Несжатые WAV-файлы теперь идут в Rust Studio DSP напрямую из MediaExtractor без вызова аппаратного декодера, а для сжатых треков добавлен прогрев первого кадра и бережная работа со скоростью AudioTrack 1.0x.",
+        labelEn: "Direct WAV (audio/raw) & Full 8/16/24/32-bit/Float PCM Support",
+        textEn: "Uncompressed WAV tracks stream directly from MediaExtractor through Rust Studio DSP, with first-frame pre-roll and clean 1.0x AudioTrack handling."
+      }
+    ]
+  },
+  {
+    version: "2.0.0-rs",
+    code: 300,
+    date: "06 декабря 2026",
+    tag: "Ядро Rust",
+    tagType: "major",
+    title: "Нативное аудио-ядро на Rust (Zero-Bloat Studio DSP, 1024-pt FFT и 64 КБ потоковый теггер)",
+    titleEn: "Native Rust Audio Core (Zero-Bloat Studio DSP, 1024-pt FFT & 64 KB Streaming Tagger)",
+    summary:
+      "Гибридная архитектура SonoraRust: весь тяжёлый звуковой тракт, спектральный анализатор, потоковая запись обложек/тегов и поисковый индекс переписаны на чистом Rust без сторонних крейтов (~18 КБ ОЗУ ядра, 64 КБ буфер записи файлов и лёгкий APK ~4 МБ).",
+    summaryEn:
+      "Hybrid SonoraRust architecture: the audio DSP pipeline, FFT spectrum analyzer, streaming cover/tag writer, and search index run in pure zero-dependency Rust (~18 KB static DSP state, 64 KB file streaming chunk, ~4 MB APK).",
+    changes: [
+      {
+        type: "new",
+        label: "10-полосный Студийный Rust DSP (64-bit Biquad + Exciter + Widener + Limiter)",
+        text: "Нативный декодер MediaCodec подаёт PCM-поток напрямую в Rust-ядро libsonora_rs.so: 10 студийных октавных полос (31 Гц – 16 кГц), предусилитель Preamp (-12..+12 дБ), генератор чётных/нечётных суб-гармоник баса, расширение стерео-сцены M/S (50–200%), кроссфид Бауэра для наушников и мягкий лимитер Pade-tanh без хрипа.",
+        labelEn: "10-Band Rust Studio DSP (64-bit Biquad + Exciter + Widener + Limiter)",
+        textEn: "Hardware MediaCodec feeds decoded PCM directly through libsonora_rs.so with 10 studio bands, preamp, harmonic sub-bass exciter, M/S stereo width, Bauer headphone crossfeed, and Pade-tanh soft limiter."
+      },
+      {
+        type: "new",
+        label: "Настоящий 1024-точечный FFT-спектр без разрешения на микрофон",
+        text: "Спектральный анализатор в реальном времени вычисляет 1024-точечное БПФ (окно Ханна + логарифмические полосы Барка) прямо из PCM-буфера Rust без запроса RECORD_AUDIO и без аллокаций памяти.",
+        labelEn: "Real-Time 1024-Point FFT Spectrum Without Microphone Permission",
+        textEn: "Computes real 1024-point Hann-windowed Radix-2 FFT directly on the Rust PCM stream without needing Android RECORD_AUDIO permissions."
+      },
+      {
+        type: "imp",
+        label: "Потоковая запись обложек и тегов в MP3/FLAC/WAV с буфером всего 64 КБ",
+        text: "Замена обложек и метаданных выполняется потоковым движком на Rust порциями по 64 КБ прямо между файловыми дескрипторами — даже при пакетной обработке тяжёлых FLAC-альбомов память приложения не растёт и исключены ошибки OutOfMemory.",
+        labelEn: "64 KB Streaming MP3/FLAC/WAV Tag & Cover Rewriter",
+        textEn: "Streams audio payloads in fixed 64 KB chunks between file descriptors so even huge FLAC tracks never load into JVM heap."
+      },
+      {
+        type: "imp",
+        label: "Аренный UTF-8 поисковый индекс без нагрузки на сборщик мусора",
+        text: "Все названия, исполнители, альбомы и папки индексируются в едином непрерывном буфере Rust с мгновенным регистронезависимым поиском по кириллице и латинице.",
+        labelEn: "Contiguous UTF-8 Arena Search Index",
+        textEn: "Stores library metadata in a single contiguous UTF-8 arena buffer for fast Cyrillic + Latin multi-token search with zero GC churn."
       }
     ]
   },
@@ -41,7 +120,7 @@ window.SONORA_CHANGELOG = [
     version: "1.9.56",
     code: 246,
     date: "06 декабря 2026",
-    tag: "Релиз",
+    tag: "База UI",
     tagType: "major",
     title: "Защита от случайного быстрого касания диска и просмотр простой обложки по нажатию",
     titleEn: "Quick-Tap Disc Protection & Tap-to-View Simple Cover Showcase",

@@ -1,4 +1,4 @@
-package com.sonora.player;
+package com.sonora.rust;
 
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
@@ -54,15 +54,15 @@ public class SonoraWidgetProvider extends AppWidgetProvider {
 
     public static final String WIDGET_PREFS = "sonora_widget_prefs";
 
-    public static final String ACTION_WIDGET_TOGGLE = "com.sonora.player.WIDGET_TOGGLE";
-    public static final String ACTION_WIDGET_PREV = "com.sonora.player.WIDGET_PREV";
-    public static final String ACTION_WIDGET_NEXT = "com.sonora.player.WIDGET_NEXT";
-    public static final String ACTION_WIDGET_REW = "com.sonora.player.WIDGET_REW";
-    public static final String ACTION_WIDGET_FF = "com.sonora.player.WIDGET_FF";
-    public static final String ACTION_WIDGET_SHUFFLE = "com.sonora.player.WIDGET_SHUFFLE";
-    public static final String ACTION_WIDGET_REPEAT = "com.sonora.player.WIDGET_REPEAT";
-    public static final String ACTION_WIDGET_FAVORITE = "com.sonora.player.WIDGET_FAVORITE";
-    public static final String ACTION_WIDGET_REFRESH = "com.sonora.player.WIDGET_REFRESH";
+    public static final String ACTION_WIDGET_TOGGLE = "com.sonora.rust.WIDGET_TOGGLE";
+    public static final String ACTION_WIDGET_PREV = "com.sonora.rust.WIDGET_PREV";
+    public static final String ACTION_WIDGET_NEXT = "com.sonora.rust.WIDGET_NEXT";
+    public static final String ACTION_WIDGET_REW = "com.sonora.rust.WIDGET_REW";
+    public static final String ACTION_WIDGET_FF = "com.sonora.rust.WIDGET_FF";
+    public static final String ACTION_WIDGET_SHUFFLE = "com.sonora.rust.WIDGET_SHUFFLE";
+    public static final String ACTION_WIDGET_REPEAT = "com.sonora.rust.WIDGET_REPEAT";
+    public static final String ACTION_WIDGET_FAVORITE = "com.sonora.rust.WIDGET_FAVORITE";
+    public static final String ACTION_WIDGET_REFRESH = "com.sonora.rust.WIDGET_REFRESH";
 
     private static String cachedThemeWallpaperKey = null;
     private static Bitmap cachedThemeWallpaperBmp = null;
@@ -482,7 +482,7 @@ public class SonoraWidgetProvider extends AppWidgetProvider {
 
         // 6. Click PendingIntents
         Intent openPlayerIntent = new Intent(context, MainActivity.class);
-        openPlayerIntent.setAction("com.sonora.player.OPEN_FROM_WIDGET");
+        openPlayerIntent.setAction("com.sonora.rust.OPEN_FROM_WIDGET");
         openPlayerIntent.putExtra("openTab", "player");
         openPlayerIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent openPi = PendingIntent.getActivity(

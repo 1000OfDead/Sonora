@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.sonora.player"
-    android:versionCode="247"
-    android:versionName="1.9.57">
+    package="com.sonora.rust"
+    android:versionCode="302"
+    android:versionName="2.0.2-rs">
 
     <uses-sdk
         android:minSdkVersion="26"
@@ -40,6 +40,7 @@
 
     <application
         android:allowBackup="true"
+        android:extractNativeLibs="true"
         android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -150,15 +151,15 @@
             android:label="@string/widget_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.sonora.player.WIDGET_TOGGLE" />
-                <action android:name="com.sonora.player.WIDGET_PREV" />
-                <action android:name="com.sonora.player.WIDGET_NEXT" />
-                <action android:name="com.sonora.player.WIDGET_REW" />
-                <action android:name="com.sonora.player.WIDGET_FF" />
-                <action android:name="com.sonora.player.WIDGET_SHUFFLE" />
-                <action android:name="com.sonora.player.WIDGET_REPEAT" />
-                <action android:name="com.sonora.player.WIDGET_FAVORITE" />
-                <action android:name="com.sonora.player.WIDGET_REFRESH" />
+                <action android:name="com.sonora.rust.WIDGET_TOGGLE" />
+                <action android:name="com.sonora.rust.WIDGET_PREV" />
+                <action android:name="com.sonora.rust.WIDGET_NEXT" />
+                <action android:name="com.sonora.rust.WIDGET_REW" />
+                <action android:name="com.sonora.rust.WIDGET_FF" />
+                <action android:name="com.sonora.rust.WIDGET_SHUFFLE" />
+                <action android:name="com.sonora.rust.WIDGET_REPEAT" />
+                <action android:name="com.sonora.rust.WIDGET_FAVORITE" />
+                <action android:name="com.sonora.rust.WIDGET_REFRESH" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -166,7 +167,7 @@
         </receiver>
         <provider
             android:name=".UpdateFileProvider"
-            android:authorities="com.sonora.player.updateprovider"
+            android:authorities="com.sonora.rust.updateprovider"
             android:exported="false"
             android:grantUriPermissions="true" />
     </application>

@@ -1,4 +1,4 @@
-package com.sonora.player;
+package com.sonora.rust;
 
 import android.content.Context;
 import android.net.Uri;

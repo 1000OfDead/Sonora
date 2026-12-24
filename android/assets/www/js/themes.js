@@ -394,13 +394,70 @@ window.SONORA_ACCENT_SWATCHES = [
 ];
 
 window.SONORA_EQ_PRESETS = {
-  flat: { name: "Плоский (0 dB)", bands: [0, 0, 0, 0, 0], bass: 0 },
-  deep_bass: { name: "Глубокий бас", bands: [72, 50, -8, 12, 24], bass: 65 },
-  pop: { name: "Поп", bands: [-10, 28, 45, 32, -5], bass: 20 },
-  rock: { name: "Рок", bands: [52, 25, -18, 35, 55], bass: 40 },
-  electronic: { name: "Электроника", bands: [60, 22, -12, 28, 52], bass: 55 },
-  vocal: { name: "Чистый вокал", bands: [-22, 12, 58, 42, 10], bass: 0 },
-  jazz: { name: "Джаз / Lo-Fi", bands: [34, 18, -10, 22, 36], bass: 25 }
+  flat: {
+    name: "Плоский (0 dB)",
+    bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    bass: 0,
+    preampDb: 0,
+    stereoWidth: 100,
+    crossfeed: 0
+  },
+  deep_bass: {
+    name: "Глубокий Sub-Bass",
+    bands: [78, 66, 42, 12, -8, -4, 10, 22, 28, 24],
+    bass: 68,
+    preampDb: -1.5,
+    stereoWidth: 108,
+    crossfeed: 0
+  },
+  hifi_studio: {
+    name: "Hi-Fi Студия (Rust)",
+    bands: [34, 26, 8, -4, 0, 8, 20, 32, 42, 38],
+    bass: 28,
+    preampDb: 0.5,
+    stereoWidth: 122,
+    crossfeed: 18
+  },
+  pop: {
+    name: "Поп / Драйв",
+    bands: [-8, 14, 30, 42, 34, 18, 26, 32, 14, -4],
+    bass: 22,
+    preampDb: 0,
+    stereoWidth: 112,
+    crossfeed: 0
+  },
+  rock: {
+    name: "Рок / Гитары",
+    bands: [56, 46, 22, -12, -18, 12, 38, 52, 56, 48],
+    bass: 40,
+    preampDb: -1.0,
+    stereoWidth: 118,
+    crossfeed: 10
+  },
+  electronic: {
+    name: "Электроника / EDM",
+    bands: [70, 54, 20, -10, -14, 6, 26, 44, 58, 52],
+    bass: 58,
+    preampDb: -1.5,
+    stereoWidth: 132,
+    crossfeed: 0
+  },
+  vocal: {
+    name: "Чистый вокал",
+    bands: [-24, -14, 4, 24, 48, 58, 44, 24, 12, 6],
+    bass: 0,
+    preampDb: 1.0,
+    stereoWidth: 100,
+    crossfeed: 22
+  },
+  jazz: {
+    name: "Тёплый Винил / Джаз",
+    bands: [36, 30, 18, 6, -8, -4, 16, 28, 32, 20],
+    bass: 26,
+    preampDb: 0,
+    stereoWidth: 115,
+    crossfeed: 30
+  }
 };
 
 window.SonoraThemeManager = {

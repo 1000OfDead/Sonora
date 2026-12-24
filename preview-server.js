@@ -14,11 +14,9 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 
-const PORT = Number(process.env.PORT || 3000);
+const PORT = Number(process.env.PORT || 3001);
 const WWW_ROOT = path.join(__dirname, "android", "assets", "www");
-const APK_PATH = fs.existsSync("/home/user/Sonora-v1.9.57.apk")
-  ? "/home/user/Sonora-v1.9.57.apk"
-  : path.join(__dirname, "dist", "Sonora-v1.9.57.apk");
+const APK_PATH = path.join(__dirname, "SonoraRust-v2.0.2-rs.apk");
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -59,6 +57,7 @@ const MIME_MAP = {
   ".wav": "audio/wav",
   ".ogg": "audio/ogg",
   ".m4a": "audio/mp4",
+  ".wasm": "application/wasm",
   ".apk": "application/vnd.android.package-archive"
 };
 
@@ -3315,18 +3314,18 @@ const server = http.createServer(async (req, res) => {
       sha256 = crypto.createHash("sha256").update(buf).digest("hex");
     }
     const manifest = {
-      versionName: "1.9.57",
-      versionCode: 247,
-      realBuildCount: 78,
-      title: "Универсальный экспорт и импорт медиатеки, обложек, статистики и настроек (Sonora ↔ SonoraRust)",
-      summary: "В раздел «Настройки → Файлы» добавлена потоковая система экспорта и импорта (.zip): перенос времени прослушивания, избранного, плейлистов, настроек и обложек (в том числе только для треков без обложек), а также сохранение самих аудиофайлов по желанию.",
+      versionName: "1.9.56",
+      versionCode: 246,
+      realBuildCount: 77,
+      title: "Защита от случайного быстрого касания диска и просмотр простой обложки по нажатию",
+      summary: "Быстрое случайное касание CD или винила больше не прерывает воспроизведение и не дёргает вращение диска, а одиночное нажатие на обычную обложку в плеере открывает её в полноразмерном окне просмотра.",
       notes: [
-        "Полный перенос данных между Sonora и SonoraRust (с треками или без них)",
-        "Сохранение всех иконок просто картинками (.zip) или отдельным пакетом для треков без обложек"
+        "Отсутствие остановки и микропаузы при быстром случайном касании CD или винила (захват только при удержании или начале прокрутки)",
+        "Полноразмерный показ простой обложки по одиночному нажатию в плеере с разрешением кадра и сохранением в Галерею"
       ],
       sizeBytes,
       sha256,
-      apkUrl: "/Sonora-v1.9.57.apk",
+      apkUrl: "/Sonora-v1.9.56.apk",
       publishedAt: new Date().toISOString()
     };
     res.writeHead(200, {
@@ -3348,7 +3347,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {
       "Content-Type": MIME_MAP[".apk"],
       "Content-Length": stat.size,
-      "Content-Disposition": 'attachment; filename="Sonora-v1.9.57.apk"'
+      "Content-Disposition": 'attachment; filename="SonoraRust-v2.0.2-rs.apk"'
     });
     fs.createReadStream(APK_PATH).pipe(res);
     return;

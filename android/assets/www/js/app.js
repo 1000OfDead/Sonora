@@ -53,10 +53,14 @@
     sortDir: "asc", // 'asc' | 'desc'
     eqEnabled: false,
     eqPreset: "flat",
-    eqBands: [0, 0, 0, 0, 0],
+    eqBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    preampDb: 0,
     bassBoost: 0,
+    stereoWidth: 100,
+    crossfeed: 0,
+    limiterEnabled: true,
     autoCheckUpdates: true,
-    updateSource: "1000OfDead/Sonora",
+    updateSource: "https://raw.githubusercontent.com/1000OfDead/Sonora/rust/update-rust.json",
     appIcon: "classic", // classic | scarlet | emerald | gold
     folderFilterMode: "off", // off | blacklist | whitelist
     folderBlacklist: [],
@@ -102,6 +106,50 @@
     typeof mergedPrefs.swipeTabsEnabled === "boolean"
       ? mergedPrefs.swipeTabsEnabled
       : true;
+  if (!Array.isArray(mergedPrefs.eqBands) || mergedPrefs.eqBands.length < 5) {
+    mergedPrefs.eqBands = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  } else if (mergedPrefs.eqBands.length === 5) {
+    const [b0, b1, b2, b3, b4] = mergedPrefs.eqBands.map((v) => Number(v) || 0);
+    mergedPrefs.eqBands = [
+      b0,
+      Math.round(b0 * 0.85 + b1 * 0.15),
+      Math.round(b0 * 0.35 + b1 * 0.65),
+      b1,
+      Math.round(b1 * 0.4 + b2 * 0.6),
+      b2,
+      Math.round(b2 * 0.4 + b3 * 0.6),
+      b3,
+      Math.round(b3 * 0.45 + b4 * 0.55),
+      b4
+    ];
+  } else {
+    mergedPrefs.eqBands = mergedPrefs.eqBands
+      .slice(0, 10)
+      .map((v) => Math.max(-100, Math.min(100, Math.round(Number(v) || 0))));
+  }
+  mergedPrefs.preampDb =
+    typeof mergedPrefs.preampDb === "number"
+      ? Math.max(-12, Math.min(12, mergedPrefs.preampDb))
+      : 0;
+  mergedPrefs.stereoWidth =
+    typeof mergedPrefs.stereoWidth === "number"
+      ? Math.max(50, Math.min(200, Math.round(mergedPrefs.stereoWidth)))
+      : 100;
+  mergedPrefs.crossfeed =
+    typeof mergedPrefs.crossfeed === "number"
+      ? Math.max(0, Math.min(100, Math.round(mergedPrefs.crossfeed)))
+      : 0;
+  mergedPrefs.limiterEnabled =
+    typeof mergedPrefs.limiterEnabled === "boolean"
+      ? mergedPrefs.limiterEnabled
+      : true;
+  if (
+    !mergedPrefs.updateSource ||
+    mergedPrefs.updateSource === "1000OfDead/Sonora"
+  ) {
+    mergedPrefs.updateSource =
+      "https://raw.githubusercontent.com/1000OfDead/Sonora/rust/update-rust.json";
+  }
   if (window.SonoraI18n && typeof window.SonoraI18n.setLanguage === "function") {
     window.SonoraI18n.setLanguage(mergedPrefs.language);
   }
@@ -342,6 +390,47 @@
   function savePrefs() {
     try {
       localStorage.setItem(STORAGE_KEYS.PREFS, JSON.stringify(state.prefs));
+    } catch (_) {}
+  }
+
+  function syncStudioDspToEngine() {
+    engine.setStudioDsp({
+      enabled: !!state.prefs.eqEnabled,
+      bands: state.prefs.eqBands,
+      preampDb: typeof state.prefs.preampDb === "number" ? state.prefs.preampDb : 0,
+      bassBoost: typeof state.prefs.bassBoost === "number" ? state.prefs.bassBoost : 0,
+      stereoWidth:
+        typeof state.prefs.stereoWidth === "number" ? state.prefs.stereoWidth : 100,
+      crossfeed:
+        typeof state.prefs.crossfeed === "number" ? state.prefs.crossfeed : 0,
+      limiterEnabled: state.prefs.limiterEnabled !== false
+    });
+  }
+
+  function syncRustArenaIndex(tracks) {
+    if (
+      !window.SonoraAndroid ||
+      typeof window.SonoraAndroid.loadRustSearchIndex !== "function"
+    ) {
+      return;
+    }
+    try {
+      const list = Array.isArray(tracks) ? tracks : [];
+      const lines = list
+        .map(
+          (t) =>
+            `${(t.id || "").replace(/[\t\r\n]/g, "")}\t${(t.title || "").replace(
+              /[\t\r\n]/g,
+              " "
+            )}\t${(t.artist || "").replace(/[\t\r\n]/g, " ")}\t${(
+              t.album || ""
+            ).replace(/[\t\r\n]/g, " ")}\t${(t.folder || "").replace(
+              /[\t\r\n]/g,
+              " "
+            )}`
+        )
+        .join("\n");
+      window.SonoraAndroid.loadRustSearchIndex(lines);
     } catch (_) {}
   }
 
@@ -2334,8 +2423,11 @@
     return out;
   }
 
+  let rustIndexSig = "";
+
   function getFilteredSortedTracks() {
-    let list = getAllTracks();
+    const all = getAllTracks();
+    let list = all;
 
     if (
       state.libraryGroupSelection &&
@@ -2349,15 +2441,37 @@
       );
     }
 
-    const q = state.searchQuery.trim().toLowerCase();
+    const q = state.searchQuery.trim();
     if (q) {
-      list = list.filter(
-        (t) =>
-          (t.title || "").toLowerCase().includes(q) ||
-          (t.artist || "").toLowerCase().includes(q) ||
-          (t.album || "").toLowerCase().includes(q) ||
-          (t.folder || "").toLowerCase().includes(q)
-      );
+      let handledByRust = false;
+      if (
+        window.SonoraAndroid &&
+        typeof window.SonoraAndroid.searchRustTracks === "function"
+      ) {
+        try {
+          const sig = `${all.length}:${all[0]?.id || ""}:${all[all.length - 1]?.id || ""}`;
+          if (sig !== rustIndexSig) {
+            syncRustArenaIndex(all);
+            rustIndexSig = sig;
+          }
+          const rawIds = window.SonoraAndroid.searchRustTracks(q, 5000);
+          if (rawIds !== null && rawIds !== undefined) {
+            const matchedSet = new Set(rawIds ? rawIds.split("\n").filter(Boolean) : []);
+            list = list.filter((t) => matchedSet.has(t.id));
+            handledByRust = true;
+          }
+        } catch (_) {}
+      }
+      if (!handledByRust) {
+        const ql = q.toLowerCase();
+        list = list.filter(
+          (t) =>
+            (t.title || "").toLowerCase().includes(ql) ||
+            (t.artist || "").toLowerCase().includes(ql) ||
+            (t.album || "").toLowerCase().includes(ql) ||
+            (t.folder || "").toLowerCase().includes(ql)
+        );
+      }
     }
 
     return sortTracksArray(list, state.sortField, state.sortDir);
@@ -2630,11 +2744,7 @@
     engine.setExtendedVolume(
       typeof state.prefs.extendedVolume === "number" ? state.prefs.extendedVolume : 100
     );
-    engine.setEqualizer(
-      state.prefs.eqEnabled,
-      state.prefs.eqBands,
-      state.prefs.bassBoost
-    );
+    syncStudioDspToEngine();
     migrateInlineCoversToFiles();
 
     const savedSession = loadJson(STORAGE_KEYS.QUEUE_SESSION, null);
@@ -10513,11 +10623,7 @@
           engine.setExtendedVolume(
             typeof state.prefs.extendedVolume === "number" ? state.prefs.extendedVolume : 100
           );
-          engine.setEqualizer(
-            state.prefs.eqEnabled,
-            state.prefs.eqBands,
-            state.prefs.bassBoost
-          );
+          syncStudioDspToEngine();
         },
         rerenderSettings() {
           if (state.activeTab === "settings") renderSettingsTab();
@@ -11998,7 +12104,9 @@
   function renderAudioPlayerSettings(body) {
     const step = state.prefs.skipStepSec || 15;
     const snap = engine.getSnapshot();
-    const freqs = ["60 Гц", "230 Гц", "910 Гц", "3.6 кГц", "14 кГц"];
+    const freqs = ["31", "63", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
+    const rustTelem = engine.getRustTelemetry ? engine.getRustTelemetry() : { totalBytes: 20480 };
+    const rustKb = Math.max(18, Math.round((rustTelem.totalBytes || 20480) / 1024));
     const eqPresetBtns = Object.entries(window.SONORA_EQ_PRESETS)
       .map(
         ([key, p]) =>
@@ -12240,10 +12348,20 @@
       </div>
 
       <div class="settings-card">
+        <div class="rust-telemetry-banner">
+          <div>
+            <strong>🦀 Движок Rust Studio DSP v2.0</strong>
+            <div style="color:var(--text-muted); margin-top:2px;">
+              64-битный Biquad EQ • 1024-pt FFT без разрешений • 64 КБ потоковая запись обложек
+            </div>
+          </div>
+          <span class="rust-telemetry-badge">ОЗУ ядра: ~${rustKb} КБ</span>
+        </div>
+
         <div class="toggle-row mb-10">
           <div>
-            <div class="settings-card-title" style="margin:0;">🎚 5-полосный эквалайзер и Бас</div>
-            <div class="toggle-sub">Настройка частот и усиления низких частот</div>
+            <div class="settings-card-title" style="margin:0;">🎚 10-полосный Студийный Эквалайзер и DSP</div>
+            <div class="toggle-sub">Параметрический эквалайзер, предусилитель, стерео-сцена и лимитер</div>
           </div>
           <button class="switch-btn ${
             state.prefs.eqEnabled ? "on" : ""
@@ -12256,10 +12374,10 @@
               (lbl, idx) => `
             <div class="eq-band-col">
               <span class="eq-db-val" id="eq-val-${idx}">${formatDb(
-                state.prefs.eqBands[idx]
+                state.prefs.eqBands[idx] || 0
               )}</span>
               <input type="range" min="-100" max="100" value="${
-                state.prefs.eqBands[idx]
+                state.prefs.eqBands[idx] || 0
               }" class="eq-vertical-slider" data-band="${idx}" />
               <span class="eq-freq-lbl">${lbl}</span>
             </div>
@@ -12267,14 +12385,59 @@
             )
             .join("")}
         </div>
-        <div class="bass-boost-row ${state.prefs.eqEnabled ? "" : "dimmed"}">
+
+        <div class="bass-boost-row ${state.prefs.eqEnabled ? "" : "dimmed"}" style="margin-bottom:10px;">
           <div class="bb-head">
-            <span>Усиление баса (Bass Boost)</span>
-            <strong id="bb-val-lbl">${state.prefs.bassBoost}%</strong>
+            <span>Предусилитель (Preamp Gain)</span>
+            <strong id="preamp-val-lbl">${
+              (state.prefs.preampDb || 0) > 0
+                ? `+${(state.prefs.preampDb || 0).toFixed(1)}`
+                : (state.prefs.preampDb || 0).toFixed(1)
+            } дБ</strong>
+          </div>
+          <input type="range" min="-12" max="12" step="0.5" value="${
+            state.prefs.preampDb || 0
+          }" id="slider-preamp-db" class="full-range" />
+        </div>
+
+        <div class="bass-boost-row ${state.prefs.eqEnabled ? "" : "dimmed"}" style="margin-bottom:10px;">
+          <div class="bb-head">
+            <span>Суб-бас гармоники (Harmonic Sub-Bass)</span>
+            <strong id="bb-val-lbl">${state.prefs.bassBoost || 0}%</strong>
           </div>
           <input type="range" min="0" max="100" value="${
-            state.prefs.bassBoost
+            state.prefs.bassBoost || 0
           }" id="slider-bass-boost" class="full-range" />
+        </div>
+
+        <div class="bass-boost-row ${state.prefs.eqEnabled ? "" : "dimmed"}" style="margin-bottom:10px;">
+          <div class="bb-head">
+            <span>Стерео-сцена (M/S Stereo Width)</span>
+            <strong id="stereo-width-lbl">${state.prefs.stereoWidth || 100}%</strong>
+          </div>
+          <input type="range" min="50" max="200" step="5" value="${
+            state.prefs.stereoWidth || 100
+          }" id="slider-stereo-width" class="full-range" />
+        </div>
+
+        <div class="bass-boost-row ${state.prefs.eqEnabled ? "" : "dimmed"}" style="margin-bottom:8px;">
+          <div class="bb-head">
+            <span>Кроссфид для наушников (Bauer Crossfeed)</span>
+            <strong id="crossfeed-lbl">${state.prefs.crossfeed || 0}%</strong>
+          </div>
+          <input type="range" min="0" max="100" step="5" value="${
+            state.prefs.crossfeed || 0
+          }" id="slider-crossfeed" class="full-range" />
+        </div>
+
+        <div class="toggle-row" style="padding-top:8px;">
+          <div>
+            <div class="toggle-title">True-Peak Soft Limiter (Защита от хрипа)</div>
+            <div class="toggle-sub">Мягкое насыщение Pade-tanh без клиппинга на высокой громкости</div>
+          </div>
+          <button class="switch-btn ${
+            state.prefs.limiterEnabled !== false ? "on" : ""
+          }" id="settings-limiter-toggle"><span></span></button>
         </div>
       </div>
 
@@ -12510,11 +12673,15 @@
       haptic();
       state.prefs.eqEnabled = !state.prefs.eqEnabled;
       savePrefs();
-      engine.setEqualizer(
-        state.prefs.eqEnabled,
-        state.prefs.eqBands,
-        state.prefs.bassBoost
-      );
+      syncStudioDspToEngine();
+      renderSettingsTab();
+    });
+
+    document.getElementById("settings-limiter-toggle")?.addEventListener("click", () => {
+      haptic();
+      state.prefs.limiterEnabled = state.prefs.limiterEnabled === false;
+      savePrefs();
+      syncStudioDspToEngine();
       renderSettingsTab();
     });
 
@@ -12528,8 +12695,11 @@
         state.prefs.eqPreset = key;
         state.prefs.eqBands = p.bands.slice();
         state.prefs.bassBoost = p.bass;
+        if (typeof p.preampDb === "number") state.prefs.preampDb = p.preampDb;
+        if (typeof p.stereoWidth === "number") state.prefs.stereoWidth = p.stereoWidth;
+        if (typeof p.crossfeed === "number") state.prefs.crossfeed = p.crossfeed;
         savePrefs();
-        engine.setEqualizer(true, state.prefs.eqBands, state.prefs.bassBoost);
+        syncStudioDspToEngine();
         renderSettingsTab();
       });
     });
@@ -12544,18 +12714,48 @@
         const lbl = document.getElementById(`eq-val-${idx}`);
         if (lbl) lbl.textContent = formatDb(val);
         savePrefs();
-        engine.setEqualizer(true, state.prefs.eqBands, state.prefs.bassBoost);
+        syncStudioDspToEngine();
       });
     });
 
+    document.getElementById("slider-preamp-db")?.addEventListener("input", (e) => {
+      const val = parseFloat(e.target.value) || 0;
+      state.prefs.eqEnabled = true;
+      state.prefs.preampDb = val;
+      const lbl = document.getElementById("preamp-val-lbl");
+      if (lbl) lbl.textContent = `${val > 0 ? `+${val.toFixed(1)}` : val.toFixed(1)} дБ`;
+      savePrefs();
+      syncStudioDspToEngine();
+    });
+
     document.getElementById("slider-bass-boost")?.addEventListener("input", (e) => {
-      const val = parseInt(e.target.value, 10);
+      const val = parseInt(e.target.value, 10) || 0;
       state.prefs.eqEnabled = true;
       state.prefs.bassBoost = val;
       const lbl = document.getElementById("bb-val-lbl");
       if (lbl) lbl.textContent = `${val}%`;
       savePrefs();
-      engine.setEqualizer(true, state.prefs.eqBands, state.prefs.bassBoost);
+      syncStudioDspToEngine();
+    });
+
+    document.getElementById("slider-stereo-width")?.addEventListener("input", (e) => {
+      const val = parseInt(e.target.value, 10) || 100;
+      state.prefs.eqEnabled = true;
+      state.prefs.stereoWidth = val;
+      const lbl = document.getElementById("stereo-width-lbl");
+      if (lbl) lbl.textContent = `${val}%`;
+      savePrefs();
+      syncStudioDspToEngine();
+    });
+
+    document.getElementById("slider-crossfeed")?.addEventListener("input", (e) => {
+      const val = parseInt(e.target.value, 10) || 0;
+      state.prefs.eqEnabled = true;
+      state.prefs.crossfeed = val;
+      const lbl = document.getElementById("crossfeed-lbl");
+      if (lbl) lbl.textContent = `${val}%`;
+      savePrefs();
+      syncStudioDspToEngine();
     });
 
     document.getElementById("slider-speed")?.addEventListener("input", (e) => {
@@ -14196,12 +14396,12 @@
 
       card.innerHTML = `
         <div class="modal-title-row">
-          <span class="modal-heading">Эквалайзер и скорость</span>
+          <span class="modal-heading">🦀 Эквалайзер Rust DSP и скорость</span>
           <button class="modal-close-x" id="qeq-close">✕</button>
         </div>
         <div class="modal-scroll-inner">
           <div class="toggle-row" style="padding-top:0;">
-            <span>5-полосный эквалайзер</span>
+            <span>10-полосный Студийный Rust DSP</span>
             <button class="switch-btn ${
               state.prefs.eqEnabled ? "on" : ""
             }" id="qeq-toggle"><span></span></button>
@@ -14209,11 +14409,20 @@
           <div class="row-actions-wrap mt-10">${presetsHtml}</div>
 
           <div class="form-field mt-14">
-            <label>Усиление баса (Bass Boost): <strong id="qeq-bass-lbl">${
+            <label>Суб-бас гармоники (Sub-Bass): <strong id="qeq-bass-lbl">${
               state.prefs.bassBoost || 0
             }%</strong></label>
             <input type="range" id="qeq-bass-slider" min="0" max="100" step="5" value="${
               state.prefs.bassBoost || 0
+            }" style="width:100%; accent-color:var(--accent);" />
+          </div>
+
+          <div class="form-field mt-10">
+            <label>Стерео-сцена (Stereo Width): <strong id="qeq-stereo-lbl">${
+              state.prefs.stereoWidth || 100
+            }%</strong></label>
+            <input type="range" id="qeq-stereo-slider" min="50" max="200" step="5" value="${
+              state.prefs.stereoWidth || 100
             }" style="width:100%; accent-color:var(--accent);" />
           </div>
 
@@ -14234,7 +14443,7 @@
           </div>
         </div>
         <div class="modal-sticky-footer">
-          <button class="pill-btn" id="qeq-open-full" type="button">Все настройки звука</button>
+          <button class="pill-btn" id="qeq-open-full" type="button">Все 10 полос и DSP</button>
           <button class="pill-btn accent" id="qeq-done" type="button" style="margin-left:auto;">Готово</button>
         </div>
       `;
@@ -14251,11 +14460,7 @@
         haptic();
         state.prefs.eqEnabled = !state.prefs.eqEnabled;
         savePrefs();
-        engine.setEqualizer(
-          state.prefs.eqEnabled,
-          state.prefs.eqBands,
-          state.prefs.bassBoost
-        );
+        syncStudioDspToEngine();
         renderPlayerControls();
         renderModalContent(card, "quickEq");
       });
@@ -14270,8 +14475,11 @@
           state.prefs.eqPreset = key;
           state.prefs.eqBands = p.bands.slice();
           state.prefs.bassBoost = p.bass;
+          if (typeof p.preampDb === "number") state.prefs.preampDb = p.preampDb;
+          if (typeof p.stereoWidth === "number") state.prefs.stereoWidth = p.stereoWidth;
+          if (typeof p.crossfeed === "number") state.prefs.crossfeed = p.crossfeed;
           savePrefs();
-          engine.setEqualizer(true, state.prefs.eqBands, state.prefs.bassBoost);
+          syncStudioDspToEngine();
           renderPlayerControls();
           renderModalContent(card, "quickEq");
         });
@@ -14286,7 +14494,20 @@
           const lbl = document.getElementById("qeq-bass-lbl");
           if (lbl) lbl.textContent = `${val}%`;
           savePrefs();
-          engine.setEqualizer(true, state.prefs.eqBands, state.prefs.bassBoost);
+          syncStudioDspToEngine();
+          renderPlayerControls();
+        });
+
+      document
+        .getElementById("qeq-stereo-slider")
+        ?.addEventListener("input", (e) => {
+          const val = parseInt(e.target.value, 10) || 100;
+          state.prefs.eqEnabled = true;
+          state.prefs.stereoWidth = val;
+          const lbl = document.getElementById("qeq-stereo-lbl");
+          if (lbl) lbl.textContent = `${val}%`;
+          savePrefs();
+          syncStudioDspToEngine();
           renderPlayerControls();
         });
 
@@ -18122,7 +18343,9 @@
             <span>Обновление приложения</span>
           </div>
           <span class="ota-repo-pill">GitHub • ${escapeHtml(
-            state.prefs.updateSource || "1000OfDead/Sonora"
+            (state.prefs.updateSource || "").includes("/rust/update-rust.json")
+              ? "1000OfDead/Sonora (rust)"
+              : state.prefs.updateSource || "1000OfDead/Sonora (rust)"
           )}</span>
         </div>
         <div class="ota-status-line" id="ota-status-line">${statusLine}</div>

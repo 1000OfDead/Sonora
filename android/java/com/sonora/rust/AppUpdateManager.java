@@ -1,4 +1,4 @@
-package com.sonora.player;
+package com.sonora.rust;
 
 import android.content.Context;
 import android.content.pm.PackageInfo;
@@ -43,7 +43,7 @@ import javax.net.ssl.HttpsURLConnection;
  */
 public class AppUpdateManager {
 
-    public static final String DEFAULT_GITHUB_REPO = "1000OfDead/Sonora";
+    public static final String DEFAULT_GITHUB_REPO = "https://raw.githubusercontent.com/1000OfDead/Sonora/rust/update-rust.json";
     private static final String USER_AGENT = "SonoraPlayer-Updater/1.9 (Android)";
     private static final long STALE_APK_MAX_AGE_MS = 12L * 60L * 60L * 1000L; // 12 hours
     private static final long MAX_APK_BYTES = 120L * 1024L * 1024L;
