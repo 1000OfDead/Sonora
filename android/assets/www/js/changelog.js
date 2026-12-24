@@ -2,18 +2,54 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "1.9.54";
-window.SONORA_BUILD_NUMBER = 244;
-window.SONORA_REAL_BUILD_COUNT = 75;
+window.SONORA_APP_VERSION = "1.9.55";
+window.SONORA_BUILD_NUMBER = 245;
+window.SONORA_REAL_BUILD_COUNT = 76;
 window.SONORA_RELEASE_DATE = "06.12.2026";
 
 window.SONORA_CHANGELOG = [
   {
-    version: "1.9.54",
-    code: 244,
+    version: "1.9.55",
+    code: 245,
     date: "06 декабря 2026",
     tag: "Актуальный релиз",
     tagType: "current",
+    title: "Точное удержание и вращение CD/винила без свайпа вкладок и квадратного артефакта",
+    titleEn: "Exact CD & Vinyl Hold-to-Stop, Cover Swipe Isolation & Clean Circular Disc Rendering",
+    summary:
+      "Зона обложки полностью исключена из горизонтального свайпа между разделами, удержание пальца на CD или виниле мгновенно и намертво останавливает диск без проскальзывания, а при вращении устранён прямоугольный артефакт вокруг и в центре диска.",
+    summaryEn:
+      "Touches inside the player cover zone no longer trigger horizontal tab swiping, holding a finger on a CD or vinyl disc freezes it completely still without drifting, and square compositor artifacts during disc rotation are completely eliminated.",
+    changes: [
+      {
+        type: "fix",
+        label: "Изоляция зоны обложки от свайпа между разделами",
+        text: "Касания и жесты внутри зоны обложки плеера (`#artwork-stage` / `#artwork-disc-shell`) больше не запускают перелистывание нижних вкладок, позволяя свободно крутить CD и виниловые пластинки в любую сторону.",
+        labelEn: "Cover Zone Excluded from Section Swipe",
+        textEn: "Touches starting inside the player cover area no longer trigger horizontal swipe navigation between tabs, allowing unrestricted bidirectional CD and vinyl spinning."
+      },
+      {
+        type: "fix",
+        label: "Полная фиксация CD и винила при удержании пальцем",
+        text: "Устранены перехват жестов WebView (`pointercancel`), микродрожь тачскрина и остаточная инерция после остановки пальца — пока палец удерживается на диске без движения, пластинка стоит абсолютно неподвижно и не уезжает дальше.",
+        labelEn: "Dead-Stop Platter Hold Under Stationary Finger",
+        textEn: "Prevented WebView gesture cancellation, filtered capacitive touch micro-jitter, and decayed velocity during stationary holds so CD/vinyl discs remain completely motionless under a held finger."
+      },
+      {
+        type: "fix",
+        label: "Чистый круглый рендер CD и винила без квадратного фона при вращении",
+        text: "Исправлена радиальная маска `closest-side`, убраны прямоугольные GPU-буферы `backdrop-filter` / `mix-blend-mode` и внешняя вращающаяся тень перенесена на неподвижную круглую подложку — при прокрутке диска больше никогда не проявляется вырезанный квадрат.",
+        labelEn: "Zero Square Cutout Artifacts While Rotating Discs",
+        textEn: "Switched radial masks to `closest-side`, applied hardware `clip-path: circle(50%)`, removed rectangular `backdrop-filter`/`mix-blend-mode` offscreen quads, and moved the outer drop-shadow to a stationary circular underlay."
+      }
+    ]
+  },
+  {
+    version: "1.9.54",
+    code: 244,
+    date: "06 декабря 2026",
+    tag: "Предыдущий релиз",
+    tagType: "prev",
     title: "Увеличенный предпросмотр обложки по зажатию в поиске перед выбором",
     titleEn: "Hold-to-Enlarge HD Cover Preview in Search Before Choosing",
     summary:

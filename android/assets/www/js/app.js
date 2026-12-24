@@ -15491,7 +15491,7 @@
         );
       });
     } else if (type === "aboutUs") {
-      const appVer = window.SONORA_APP_VERSION || "1.9.54";
+      const appVer = window.SONORA_APP_VERSION || "1.9.55";
       const buildNum =
         window.SONORA_REAL_BUILD_COUNT ||
         (Array.isArray(window.SONORA_CHANGELOG) ? window.SONORA_CHANGELOG.length : 64);
@@ -16323,6 +16323,38 @@
       discSpinState.updateHud = showDiscSpinHud;
       discSpinState.hideHud = hideDiscSpinHud;
 
+      // Prevent Android WebView gesture recognizer / tab-swipe from hijacking touches in the cover zone
+      artStageEl.addEventListener(
+        "touchstart",
+        (e) => {
+          if (!state.playerLyricsOpen) {
+            e.stopPropagation();
+          }
+        },
+        { passive: true }
+      );
+      artStageEl.addEventListener(
+        "touchmove",
+        (e) => {
+          if (!state.playerLyricsOpen) {
+            e.stopPropagation();
+            if (activeSpin && e.cancelable) {
+              e.preventDefault();
+            }
+          }
+        },
+        { passive: false }
+      );
+      artStageEl.addEventListener(
+        "touchend",
+        (e) => {
+          if (!state.playerLyricsOpen) {
+            e.stopPropagation();
+          }
+        },
+        { passive: true }
+      );
+
       artStageEl.addEventListener("pointerdown", (e) => {
         if (e.button && e.button !== 0) return;
         clearTimeout(coverHoldTimer);
@@ -16368,14 +16400,16 @@
             ? state.scrubMs
             : snap.positionMs || 0;
 
-        // Immediately catch & freeze the platter and track time while held!
-        const shouldResume = Boolean(snap.playing || discSpinState.resumeAfterSpin);
+        // Immediately catch & freeze the platter (and track time if discSpinSeek is active) while held!
+        const seekMode = Boolean(state.prefs.discSpinSeek);
+        const shouldResume =
+          seekMode && Boolean(snap.playing || discSpinState.resumeAfterSpin);
         discSpinState.isHolding = true;
         discSpinState.isDragging = false;
         discSpinState.isCoastingSeek = false;
         discSpinState.resumeAfterSpin = shouldResume;
         discFreeSpinVel = 0;
-        if (snap.playing) {
+        if (seekMode && snap.playing) {
           engine.pause();
         }
         shell.classList.add("is-user-spinning");
@@ -16388,20 +16422,24 @@
         const dx = e.clientX - cx;
         const dy = e.clientY - cy;
         const r = Math.hypot(dx, dy);
+        const nowTs = performance.now();
 
         activeSpin = {
           pointerId: e.pointerId,
           startX: e.clientX,
           startY: e.clientY,
+          prevX: e.clientX,
+          prevY: e.clientY,
           cx,
           cy,
           covStyle,
-          lastAngleDeg: r >= 10 ? Math.atan2(dy, dx) * (180 / Math.PI) : 0,
-          lastAngleValid: r >= 10,
+          lastAngleDeg: r >= 18 ? Math.atan2(dy, dx) * (180 / Math.PI) : 0,
+          lastAngleValid: r >= 18,
           accumulatedDeg: 0,
           basePosMs: startPosMs,
           durMs,
-          lastMoveTs: performance.now(),
+          lastMoveTs: nowTs,
+          lastRealMoveTs: 0,
           angVel: 0,
           lastNotch: 0,
           lastLiveSeekTs: 0,
@@ -16420,7 +16458,24 @@
           e.clientX - activeSpin.startX,
           e.clientY - activeSpin.startY
         );
-        if (!discSpinState.isDragging && moveDist <= 5) {
+        if (!discSpinState.isDragging && moveDist <= 5.5) {
+          return;
+        }
+
+        // Filter out capacitive touchscreen micro-jitter while a finger is held stationary on the disc
+        const stepPx = Math.hypot(
+          e.clientX - activeSpin.prevX,
+          e.clientY - activeSpin.prevY
+        );
+        if (discSpinState.isDragging && stepPx < 1.35) {
+          const idleDt = Math.max(
+            0,
+            (performance.now() - activeSpin.lastMoveTs) / 1000
+          );
+          if (idleDt > 0.02) {
+            activeSpin.angVel *= Math.exp(-18 * idleDt);
+            if (Math.abs(activeSpin.angVel) < 4) activeSpin.angVel = 0;
+          }
           return;
         }
 
@@ -16436,30 +16491,45 @@
         const dx = e.clientX - activeSpin.cx;
         const dy = e.clientY - activeSpin.cy;
         const r = Math.hypot(dx, dy);
+        const nowTs = performance.now();
 
         if (!discSpinState.isDragging) {
           discSpinState.isDragging = true;
           discFreeSpinVel = 0;
-          if (r >= 10) {
+          activeSpin.prevX = e.clientX;
+          activeSpin.prevY = e.clientY;
+          if (r >= 18) {
             activeSpin.lastAngleDeg = Math.atan2(dy, dx) * (180 / Math.PI);
             activeSpin.lastAngleValid = true;
           } else {
             activeSpin.lastAngleValid = false;
           }
-          activeSpin.lastMoveTs = performance.now();
+          activeSpin.lastMoveTs = nowTs;
           return;
         }
 
-        const nowTs = performance.now();
-        const dtSec = Math.max(0.004, Math.min(0.15, (nowTs - activeSpin.lastMoveTs) / 1000));
-        activeSpin.lastMoveTs = nowTs;
+        const rawGapSec = Math.max(0.004, (nowTs - activeSpin.lastMoveTs) / 1000);
+        // Decay prior velocity if finger paused before moving again
+        if (rawGapSec > 0.045) {
+          activeSpin.angVel *= Math.exp(-16 * rawGapSec);
+        }
+        const dtSec = Math.min(0.15, rawGapSec);
 
-        if (r >= 10) {
+        if (r >= 18) {
           const curAngle = Math.atan2(dy, dx) * (180 / Math.PI);
           if (activeSpin.lastAngleValid) {
             let deltaDeg = curAngle - activeSpin.lastAngleDeg;
             if (deltaDeg > 180) deltaDeg -= 360;
             if (deltaDeg < -180) deltaDeg += 360;
+
+            if (Math.abs(deltaDeg) < 0.28) {
+              return;
+            }
+
+            activeSpin.prevX = e.clientX;
+            activeSpin.prevY = e.clientY;
+            activeSpin.lastMoveTs = nowTs;
+            activeSpin.lastRealMoveTs = nowTs;
 
             discRotationDeg =
               (((discRotationDeg + deltaDeg) % 360) + 360) % 360;
@@ -16469,7 +16539,7 @@
             }
 
             const instVel = Math.max(-1350, Math.min(1350, deltaDeg / dtSec));
-            activeSpin.angVel = activeSpin.angVel * 0.58 + instVel * 0.42;
+            activeSpin.angVel = activeSpin.angVel * 0.52 + instVel * 0.48;
             activeSpin.accumulatedDeg += deltaDeg;
 
             const notch = Math.trunc(activeSpin.accumulatedDeg / 60);
@@ -16507,10 +16577,17 @@
                 engine.seekTo(targetMs);
               }
             }
+          } else {
+            activeSpin.prevX = e.clientX;
+            activeSpin.prevY = e.clientY;
+            activeSpin.lastMoveTs = nowTs;
           }
           activeSpin.lastAngleDeg = curAngle;
           activeSpin.lastAngleValid = true;
         } else {
+          activeSpin.prevX = e.clientX;
+          activeSpin.prevY = e.clientY;
+          activeSpin.lastMoveTs = nowTs;
           activeSpin.lastAngleValid = false;
         }
       });
@@ -16530,27 +16607,36 @@
         } catch (_) {}
 
         const wasDragging = discSpinState.isDragging;
+        const isCancel = Boolean(e && e.type === "pointercancel");
         discSpinState.isHolding = false;
         discSpinState.isDragging = false;
         document
           .getElementById("artwork-disc-shell")
           ?.classList.remove("is-user-spinning");
 
-        const idleSec = (performance.now() - spin.lastMoveTs) / 1000;
+        // Only launch coasting inertia on a genuine fast flick right at lift-off (never after holding still!)
+        const nowReleaseTs = performance.now();
+        const idleSec =
+          spin.lastRealMoveTs > 0
+            ? (nowReleaseTs - spin.lastRealMoveTs) / 1000
+            : 999;
         const flickVel =
-          wasDragging && idleSec < 0.14 && Math.abs(spin.angVel) >= 28
+          !isCancel &&
+          wasDragging &&
+          idleSec < 0.065 &&
+          Math.abs(spin.angVel) >= 75
             ? Math.max(-1320, Math.min(1320, spin.angVel))
             : 0;
 
         if (state.prefs.discSpinSeek && spin.durMs > 0) {
-          if (Math.abs(flickVel) >= 28) {
+          if (Math.abs(flickVel) >= 75) {
             // Smooth bidirectional inertia spin-seek: platter keeps coasting AND computing seek time!
             discFreeSpinVel = flickVel;
             discSpinState.isCoastingSeek = true;
             discSpinState.coastOriginMs = spin.basePosMs;
             discSpinState.coastTotalDeg = spin.accumulatedDeg;
             discSpinState.coastDurMs = spin.durMs;
-            discSpinState.lastCoastSeekTs = performance.now();
+            discSpinState.lastCoastSeekTs = nowReleaseTs;
             discSpinState.lastCoastCommittedMs = state.isScrubbing
               ? state.scrubMs
               : spin.basePosMs;
@@ -17035,7 +17121,7 @@
       let swTrackedPanel = null;
       let swSwallowClickUntil = 0;
 
-      const isInsideHorizontalInteractiveArea = (target) => {
+      const isInsideHorizontalInteractiveArea = (target, clientX, clientY) => {
         if (!target || typeof target.closest !== "function") return true;
         if (
           target.closest(
@@ -17044,15 +17130,34 @@
         ) {
           return true;
         }
-        if (target.closest("#player-art-stage")) {
-          const covStyle =
-            state.prefs.coverStyle === "circle" ? "cd" : state.prefs.coverStyle;
-          if (
-            !state.playerLyricsOpen &&
-            state.prefs.discSpinSeek &&
-            (covStyle === "vinyl" || covStyle === "cd")
-          ) {
-            return true;
+        // Unconditionally exclude touches inside the player cover / CD / Vinyl zone from section swipe
+        if (
+          !state.playerLyricsOpen &&
+          target.closest("#artwork-stage, #artwork-disc-shell, .artwork-frame")
+        ) {
+          return true;
+        }
+        if (
+          state.activeTab === "player" &&
+          !state.playerLyricsOpen &&
+          typeof clientX === "number" &&
+          typeof clientY === "number"
+        ) {
+          const coverEl =
+            document.getElementById("artwork-disc-shell") ||
+            document.getElementById("artwork-stage");
+          if (coverEl) {
+            const cr = coverEl.getBoundingClientRect();
+            if (
+              cr.width > 0 &&
+              cr.height > 0 &&
+              clientX >= cr.left - 8 &&
+              clientX <= cr.right + 8 &&
+              clientY >= cr.top - 8 &&
+              clientY <= cr.bottom + 8
+            ) {
+              return true;
+            }
           }
         }
         let el = target instanceof Element ? target : target.parentElement;
@@ -17080,6 +17185,11 @@
         "touchstart",
         (e) => {
           if (state.prefs.swipeTabsEnabled === false) return;
+          if (discSpinState.isHolding || discSpinState.isDragging) {
+            swActive = false;
+            resetTrackedPanelTransform();
+            return;
+          }
           if (!e.touches || e.touches.length !== 1) {
             swActive = false;
             resetTrackedPanelTransform();
@@ -17090,7 +17200,7 @@
           const vw = window.innerWidth || document.documentElement.clientWidth || 360;
           // Respect Android system edge back-gestures
           if (t.clientX < 22 || t.clientX > vw - 22) return;
-          if (isInsideHorizontalInteractiveArea(e.target)) return;
+          if (isInsideHorizontalInteractiveArea(e.target, t.clientX, t.clientY)) return;
 
           swActive = true;
           swStartX = t.clientX;
@@ -17108,7 +17218,12 @@
         "touchmove",
         (e) => {
           if (!swActive || !e.touches || e.touches.length !== 1) return;
-          if (state.prefs.swipeTabsEnabled === false || state.activeModal) {
+          if (
+            state.prefs.swipeTabsEnabled === false ||
+            state.activeModal ||
+            discSpinState.isHolding ||
+            discSpinState.isDragging
+          ) {
             swActive = false;
             resetTrackedPanelTransform();
             return;

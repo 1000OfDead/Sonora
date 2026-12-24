@@ -355,6 +355,10 @@ button {
   width: 100%;
   flex: 1;
   min-height: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .artwork-frame {
@@ -369,6 +373,7 @@ button {
   transition: border-radius 0.3s ease, box-shadow 0.3s ease;
   overflow: hidden;
   border: 1px solid var(--border);
+  -webkit-tap-highlight-color: transparent;
 }
 
 @media (min-width: 560px) {
@@ -389,24 +394,63 @@ button {
   border-radius: var(--r-xl);
 }
 
+/* Stationary circular drop-shadow under Vinyl & CD so the rotating layer has ZERO outer square shadow quad */
+.artwork-disc-shell.style-vinyl::before,
+.artwork-disc-shell.style-cd::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  z-index: 1;
+  pointer-events: none;
+  box-shadow:
+    0 18px 42px rgba(0, 0, 0, 0.5),
+    0 0 0 1px rgba(15, 23, 42, 0.56);
+  transition: box-shadow 0.18s ease;
+}
+
+.artwork-disc-shell.style-vinyl {
+  border-radius: 50%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.artwork-disc-shell.style-cd {
+  border-radius: 50%;
+  -webkit-tap-highlight-color: transparent;
+}
+
 .artwork-frame.style-vinyl {
   border-radius: 50%;
+  clip-path: circle(50% at 50% 50%);
+  -webkit-clip-path: circle(50% at 50% 50%);
   border: 4px solid #161822;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08) !important;
   transform-origin: 50% 50%;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
   will-change: transform;
 }
 
-/* Realistic Optical CD Disc Style (Polycarbonate + Multi-Order Diffraction Prism) */
+/* Realistic Optical CD Disc Style (Polycarbonate + Multi-Order Diffraction Prism, strictly circular GPU clip) */
 .artwork-frame.style-cd {
   border-radius: 50%;
+  clip-path: circle(50% at 50% 50%);
+  -webkit-clip-path: circle(50% at 50% 50%);
   border: 2.5px solid rgba(235, 243, 255, 0.78);
   box-shadow:
-    0 18px 42px rgba(0, 0, 0, 0.48),
-    0 0 0 1px rgba(15, 23, 42, 0.58),
     inset 0 0 0 3px rgba(212, 226, 250, 0.34),
-    inset 0 0 16px rgba(255, 255, 255, 0.16);
+    inset 0 0 16px rgba(255, 255, 255, 0.16) !important;
   transform-origin: 50% 50%;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
   will-change: transform;
+}
+
+.artwork-frame.style-vinyl .gen-cover,
+.artwork-frame.style-vinyl .cover-real-img,
+.artwork-frame.style-cd .gen-cover,
+.artwork-frame.style-cd .cover-real-img {
+  border-radius: 50%;
 }
 
 .artwork-frame.style-cd::before {
@@ -418,16 +462,16 @@ button {
   pointer-events: none;
   background:
     repeating-radial-gradient(
-      circle at center,
+      circle closest-side at center,
       rgba(255, 255, 255, 0) 0 2.2px,
       rgba(255, 255, 255, 0.042) 2.2px 3.1px
     ),
     radial-gradient(
-      circle at center,
+      circle closest-side at center,
       transparent 0 26px,
       rgba(226, 236, 255, 0.24) 27px 31px,
-      transparent 33px 95%,
-      rgba(255, 255, 255, 0.32) 98.5%,
+      transparent 33px 94.5%,
+      rgba(255, 255, 255, 0.32) 98%,
       rgba(226, 236, 255, 0.52) 100%
     );
 }
@@ -442,16 +486,15 @@ button {
   background: conic-gradient(
     from 12deg,
     rgba(255, 255, 255, 0) 0deg,
-    rgba(255, 255, 255, 0.14) 44deg,
-    rgba(56, 189, 248, 0.12) 64deg,
+    rgba(255, 255, 255, 0.13) 44deg,
+    rgba(56, 189, 248, 0.11) 64deg,
     rgba(255, 255, 255, 0) 96deg,
     rgba(255, 255, 255, 0) 180deg,
-    rgba(255, 255, 255, 0.13) 224deg,
-    rgba(244, 114, 182, 0.11) 244deg,
+    rgba(255, 255, 255, 0.12) 224deg,
+    rgba(244, 114, 182, 0.10) 244deg,
     rgba(255, 255, 255, 0) 276deg,
     rgba(255, 255, 255, 0) 360deg
   );
-  mix-blend-mode: screen;
 }
 
 .cd-prism-sheen {
@@ -464,6 +507,9 @@ button {
   position: absolute;
   inset: 1px;
   border-radius: 50%;
+  overflow: hidden;
+  clip-path: circle(50% at 50% 50%);
+  -webkit-clip-path: circle(50% at 50% 50%);
   z-index: 5;
   pointer-events: none;
   --cd-prism-angle: 26deg;
@@ -472,60 +518,57 @@ button {
     conic-gradient(
       from var(--cd-prism-angle),
       rgba(255, 255, 255, 0) 0deg 45deg,
-      rgba(255, 255, 255, 0.56) 52deg,
+      rgba(255, 255, 255, 0.44) 52deg,
       rgba(255, 255, 255, 0) 60deg 225deg,
-      rgba(255, 255, 255, 0.52) 232deg,
+      rgba(255, 255, 255, 0.40) 232deg,
       rgba(255, 255, 255, 0) 240deg 360deg
     ),
     /* Primary m = ±1 full-spectrum optical diffraction fans */
     conic-gradient(
       from var(--cd-prism-angle),
       rgba(255, 255, 255, 0) 0deg 14deg,
-      rgba(147, 51, 234, 0.42) 24deg,
-      rgba(59, 130, 246, 0.44) 33deg,
-      rgba(6, 182, 212, 0.50) 42deg,
-      rgba(16, 185, 129, 0.44) 50deg,
-      rgba(250, 204, 21, 0.44) 60deg,
-      rgba(249, 115, 22, 0.40) 69deg,
-      rgba(236, 72, 153, 0.42) 79deg,
+      rgba(168, 85, 247, 0.34) 24deg,
+      rgba(59, 130, 246, 0.36) 33deg,
+      rgba(34, 211, 238, 0.40) 42deg,
+      rgba(16, 185, 129, 0.35) 50deg,
+      rgba(250, 204, 21, 0.35) 60deg,
+      rgba(249, 115, 22, 0.32) 69deg,
+      rgba(244, 114, 182, 0.34) 79deg,
       rgba(255, 255, 255, 0) 94deg 194deg,
-      rgba(147, 51, 234, 0.40) 204deg,
-      rgba(59, 130, 246, 0.42) 213deg,
-      rgba(6, 182, 212, 0.48) 222deg,
-      rgba(16, 185, 129, 0.42) 230deg,
-      rgba(250, 204, 21, 0.42) 240deg,
-      rgba(249, 115, 22, 0.38) 249deg,
-      rgba(236, 72, 153, 0.40) 259deg,
+      rgba(168, 85, 247, 0.32) 204deg,
+      rgba(59, 130, 246, 0.34) 213deg,
+      rgba(34, 211, 238, 0.38) 222deg,
+      rgba(16, 185, 129, 0.34) 230deg,
+      rgba(250, 204, 21, 0.34) 240deg,
+      rgba(249, 115, 22, 0.30) 249deg,
+      rgba(244, 114, 182, 0.32) 259deg,
       rgba(255, 255, 255, 0) 274deg 360deg
     ),
     /* Secondary m = ±2 cross-order iridescent shimmer + inner matrix ring */
     conic-gradient(
       from calc(var(--cd-prism-angle) + 94deg),
       rgba(255, 255, 255, 0) 0deg 18deg,
-      rgba(56, 189, 248, 0.22) 30deg,
-      rgba(192, 132, 252, 0.24) 40deg,
-      rgba(251, 113, 133, 0.20) 50deg,
+      rgba(56, 189, 248, 0.18) 30deg,
+      rgba(192, 132, 252, 0.20) 40deg,
+      rgba(251, 113, 133, 0.16) 50deg,
       rgba(255, 255, 255, 0) 64deg 198deg,
-      rgba(56, 189, 248, 0.20) 210deg,
-      rgba(192, 132, 252, 0.22) 220deg,
-      rgba(251, 113, 133, 0.18) 230deg,
+      rgba(56, 189, 248, 0.16) 210deg,
+      rgba(192, 132, 252, 0.18) 220deg,
+      rgba(251, 113, 133, 0.15) 230deg,
       rgba(255, 255, 255, 0) 244deg 360deg
     ),
     radial-gradient(
-      circle at center,
+      circle closest-side at center,
       transparent 0 28px,
-      rgba(165, 243, 252, 0.42) 29.5px 32.5px,
-      rgba(244, 114, 182, 0.28) 33px 35px,
-      transparent 38px 96.5%,
-      rgba(255, 255, 255, 0.42) 99%,
+      rgba(165, 243, 252, 0.38) 29.5px 32.5px,
+      rgba(244, 114, 182, 0.24) 33px 35px,
+      transparent 38px 96%,
+      rgba(255, 255, 255, 0.36) 99%,
       transparent 100%
     );
-  -webkit-mask-image: radial-gradient(circle at center, transparent 0 27.5px, #000 30px 99.5%, transparent 100%);
-  mask-image: radial-gradient(circle at center, transparent 0 27.5px, #000 30px 99.5%, transparent 100%);
-  mix-blend-mode: screen;
-  filter: saturate(1.22);
-  opacity: 0.92;
-  will-change: background;
+  -webkit-mask-image: radial-gradient(circle closest-side at center, transparent 0 27.5px, #000 30px 99%, transparent 100%);
+  mask-image: radial-gradient(circle closest-side at center, transparent 0 27.5px, #000 30px 99%, transparent 100%);
+  opacity: 0.94;
 }
 
 .gen-cover {
@@ -622,7 +665,7 @@ body[data-viz="glow"] .np-glow-halo {
   display: block;
 }
 
-/* CD Polycarbonate Center Clamping Hub */
+/* CD Polycarbonate Center Clamping Hub (no backdrop-filter readback square over rotating layer!) */
 .artwork-disc-shell.style-cd .cd-hub {
   display: flex;
   position: absolute;
@@ -633,16 +676,17 @@ body[data-viz="glow"] .np-glow-halo {
   width: 58px;
   height: 58px;
   border-radius: 50%;
+  overflow: hidden;
+  clip-path: circle(50% at 50% 50%);
+  -webkit-clip-path: circle(50% at 50% 50%);
   background: radial-gradient(
-    circle,
+    circle closest-side,
     transparent 0 8px,
-    rgba(255, 255, 255, 0.85) 8.5px 10px,
-    rgba(210, 224, 248, 0.56) 10px 18px,
-    rgba(255, 255, 255, 0.24) 18.5px 27px,
-    rgba(255, 255, 255, 0.58) 27.5px 29px
+    rgba(255, 255, 255, 0.88) 8.5px 10px,
+    rgba(202, 218, 246, 0.68) 10.5px 18px,
+    rgba(30, 41, 59, 0.34) 18.5px 27px,
+    rgba(255, 255, 255, 0.64) 27.5px 29px
   );
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
   box-shadow: 0 0 0 1.5px rgba(15, 23, 42, 0.38), inset 0 1px 6px rgba(255, 255, 255, 0.45);
   align-items: center;
   justify-content: center;
@@ -702,8 +746,8 @@ body[data-viz="glow"] .np-glow-halo {
   cursor: grabbing;
 }
 
-.artwork-disc-shell.is-user-spinning .artwork-frame.style-vinyl,
-.artwork-disc-shell.is-user-spinning .artwork-frame.style-cd {
+.artwork-disc-shell.is-user-spinning.style-vinyl::before,
+.artwork-disc-shell.is-user-spinning.style-cd::before {
   box-shadow:
     0 20px 44px rgba(0, 0, 0, 0.56),
     0 0 0 2px rgba(var(--accent-rgb), 0.58);
