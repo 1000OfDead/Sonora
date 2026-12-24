@@ -87,6 +87,8 @@ public class MainActivity extends Activity {
     private static final int REQ_PICK_VIDEO_EXTRACT = 207;
     private static final int REQ_INSTALL_UNKNOWN_APPS = 208;
     private static final int REQ_WRITE_MEDIA = 209;
+    private static final int REQ_CREATE_BACKUP_ZIP = 210;
+    private static final int REQ_OPEN_BACKUP_ZIP = 211;
 
     private static final String VIRTUAL_HOST = "appassets.sonora.local";
 
@@ -106,6 +108,8 @@ public class MainActivity extends Activity {
     private AppUpdateManager appUpdateManager = null;
     private File pendingInstallApkFile = null;
     private PendingEmbedBatch pendingEmbedBatch = null;
+    private File pendingBackupExportTempFile = null;
+    private File pendingBackupImportTempFile = null;
 
     private static class PendingEmbedJob {
         String id;
@@ -872,6 +876,77 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode == REQ_CREATE_BACKUP_ZIP) {
+            final File payloadFile = pendingBackupExportTempFile;
+            pendingBackupExportTempFile = null;
+            if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+                if (payloadFile != null && payloadFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    payloadFile.delete();
+                }
+                emitBackupEventToWeb("export_cancelled", null);
+                return;
+            }
+            final Uri destUri = data.getData();
+            ioPool.execute(() -> {
+                try {
+                    String payloadStr = readUtf8FileSafe(payloadFile);
+                    JSONObject res = BackupTransferManager.exportBackupToUri(
+                            getApplicationContext(),
+                            destUri,
+                            payloadStr,
+                            (stage, done, total, detail) -> emitBackupProgressToWeb("export_progress", stage, done, total, detail)
+                    );
+                    emitBackupEventToWeb("export_done", res);
+                } catch (Throwable err) {
+                    emitBackupErrorToWeb("export_error", err.getMessage());
+                } finally {
+                    if (payloadFile != null && payloadFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        payloadFile.delete();
+                    }
+                }
+            });
+            return;
+        }
+
+        if (requestCode == REQ_OPEN_BACKUP_ZIP) {
+            final File optsFile = pendingBackupImportTempFile;
+            pendingBackupImportTempFile = null;
+            if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+                if (optsFile != null && optsFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    optsFile.delete();
+                }
+                emitBackupEventToWeb("import_cancelled", null);
+                return;
+            }
+            final Uri srcUri = data.getData();
+            ioPool.execute(() -> {
+                try {
+                    String optsStr = readUtf8FileSafe(optsFile);
+                    JSONObject res = BackupTransferManager.importBackupFromUri(
+                            getApplicationContext(),
+                            srcUri,
+                            optsStr,
+                            (stage, done, total, detail) -> emitBackupProgressToWeb("import_progress", stage, done, total, detail)
+                    );
+                    runOnUiThread(() -> {
+                        if (webView != null) webView.clearCache(false);
+                    });
+                    emitBackupEventToWeb("import_done", res);
+                } catch (Throwable err) {
+                    emitBackupErrorToWeb("import_error", err.getMessage());
+                } finally {
+                    if (optsFile != null && optsFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        optsFile.delete();
+                    }
+                }
+            });
+            return;
+        }
 
         if (requestCode == REQ_WEB_FILE_CHOOSER) {
             if (webFileCallback != null) {
@@ -1847,6 +1922,56 @@ public class MainActivity extends Activity {
                 } else {
                     finishAndRemoveTask();
                     System.exit(0);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void startBackupExport(final String suggestedFileName, final String payloadJson) {
+            final File tmp = writeUtf8TempFileSafe("sonora_exp_payload_", payloadJson);
+            runOnUiThread(() -> {
+                try {
+                    if (pendingBackupExportTempFile != null && pendingBackupExportTempFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        pendingBackupExportTempFile.delete();
+                    }
+                    pendingBackupExportTempFile = tmp;
+                    String safeName = (suggestedFileName != null && !suggestedFileName.trim().isEmpty())
+                            ? suggestedFileName.trim()
+                            : "Sonora_Backup.zip";
+                    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("application/zip");
+                    intent.putExtra(Intent.EXTRA_TITLE, safeName);
+                    startActivityForResult(intent, REQ_CREATE_BACKUP_ZIP);
+                } catch (Throwable err) {
+                    emitBackupErrorToWeb("export_error", err.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void startBackupImport(final String importOptsJson) {
+            final File tmp = writeUtf8TempFileSafe("sonora_imp_opts_", importOptsJson);
+            runOnUiThread(() -> {
+                try {
+                    if (pendingBackupImportTempFile != null && pendingBackupImportTempFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        pendingBackupImportTempFile.delete();
+                    }
+                    pendingBackupImportTempFile = tmp;
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
+                    intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                            "application/zip",
+                            "application/x-zip-compressed",
+                            "application/json",
+                            "application/octet-stream"
+                    });
+                    startActivityForResult(intent, REQ_OPEN_BACKUP_ZIP);
+                } catch (Throwable err) {
+                    emitBackupErrorToWeb("import_error", err.getMessage());
                 }
             });
         }
@@ -2899,6 +3024,68 @@ public class MainActivity extends Activity {
             final String qReqId = JSONObject.quote(reqId != null ? reqId : "");
             runOnUiThread(() -> evalJs("window.onAndroidEmbedMetadataResult && window.onAndroidEmbedMetadataResult("
                     + qReqId + ", " + jsonStr + ");"));
+        } catch (Throwable ignored) {}
+    }
+
+    private File writeUtf8TempFileSafe(String prefix, String content) {
+        try {
+            File tmp = File.createTempFile(prefix, ".json", getCacheDir());
+            byte[] data = (content != null ? content : "{}").getBytes(StandardCharsets.UTF_8);
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                fos.write(data);
+                fos.flush();
+            }
+            return tmp;
+        } catch (Throwable err) {
+            return null;
+        }
+    }
+
+    private String readUtf8FileSafe(File file) {
+        if (file == null || !file.exists()) return "{}";
+        try (FileInputStream fis = new FileInputStream(file);
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = fis.read(buf)) != -1) {
+                bos.write(buf, 0, n);
+            }
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Throwable err) {
+            return "{}";
+        }
+    }
+
+    private void emitBackupProgressToWeb(String type, String stage, int done, int total, String detail) {
+        try {
+            JSONObject ev = new JSONObject();
+            ev.put("type", type);
+            ev.put("stage", stage != null ? stage : "");
+            ev.put("done", done);
+            ev.put("total", total);
+            ev.put("detail", detail != null ? detail : "");
+            final String raw = ev.toString();
+            runOnUiThread(() -> evalJs("window.onAndroidBackupEvent && window.onAndroidBackupEvent(" + raw + ");"));
+        } catch (Throwable ignored) {}
+    }
+
+    private void emitBackupEventToWeb(String type, JSONObject payload) {
+        try {
+            JSONObject ev = payload != null ? new JSONObject(payload.toString()) : new JSONObject();
+            ev.put("type", type);
+            final String raw = ev.toString();
+            runOnUiThread(() -> evalJs("window.onAndroidBackupEvent && window.onAndroidBackupEvent(" + raw + ");"));
+        } catch (Throwable ignored) {}
+    }
+
+    private void emitBackupErrorToWeb(String type, String message) {
+        try {
+            JSONObject ev = new JSONObject();
+            ev.put("type", type);
+            ev.put("ok", false);
+            ev.put("error", message != null ? message : "Ошибка резервного копирования");
+            final String raw = ev.toString();
+            runOnUiThread(() -> evalJs("window.onAndroidBackupEvent && window.onAndroidBackupEvent(" + raw + ");"));
         } catch (Throwable ignored) {}
     }
 }

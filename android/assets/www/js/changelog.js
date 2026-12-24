@@ -2,18 +2,47 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "1.9.56";
-window.SONORA_BUILD_NUMBER = 246;
-window.SONORA_REAL_BUILD_COUNT = 77;
+window.SONORA_APP_VERSION = "1.9.57";
+window.SONORA_BUILD_NUMBER = 247;
+window.SONORA_REAL_BUILD_COUNT = 78;
 window.SONORA_RELEASE_DATE = "06.12.2026";
 
 window.SONORA_CHANGELOG = [
   {
-    version: "1.9.56",
-    code: 246,
+    version: "1.9.57",
+    code: 247,
     date: "06 декабря 2026",
     tag: "Актуальный релиз",
     tagType: "current",
+    title: "Универсальный экспорт и импорт медиатеки, обложек, статистики и настроек (Sonora ↔ SonoraRust)",
+    titleEn: "Universal Backup, Cover-Pack & Cross-Edition Migration (Sonora ↔ SonoraRust)",
+    summary:
+      "В раздел «Настройки → Файлы» добавлена потоковая система экспорта и импорта (.zip): перенос времени прослушивания, избранного, плейлистов, настроек и эквалайзера, сохранение всех обложек просто картинками или отдельным пакетом для треков без обложек, а также сохранение самих аудиофайлов по желанию.",
+    summaryEn:
+      "Added streaming .zip export & import in Settings → Files: transfer listen time, favorites, playlists, settings & EQ, export all covers as standalone images or as a cover-pack for tracks missing artwork, plus optional audio track bundling.",
+    changes: [
+      {
+        type: "new",
+        label: "Полный перенос данных между Sonora и SonoraRust (с треками или без них)",
+        text: "Если ваши треки уже лежат на телефоне, достаточно сохранить лёгкий пакет переноса (.zip без дублирования музыки) — при импорте плеер сам найдёт треки по имени файла, названию и исполнителю и восстановит время прослушивания, счётчики, избранное, плейлисты, тексты песен и настройки (включая перевод 5-полосного и 10-полосного эквалайзера). При желании можно включить и сохранение самих аудиофайлов.",
+        labelEn: "Seamless Cross-Edition Migration With Optional Audio Bundling",
+        textEn: "Migrate listen time, play counts, favorites, playlists, lyrics, and settings (including 5-band ↔ 10-band EQ adaptation) across Sonora and SonoraRust with smart track matching and optional streaming audio bundling."
+      },
+      {
+        type: "new",
+        label: "Два специальных режима сохранения обложек (иконок) треков",
+        text: "Можно либо выгрузить все иконки треков и плейлистов обычными картинками (.zip «Исполнитель - Трек.jpg») просто на память, либо сохранить компактный файл иконок и при импорте включить режим «Только где ещё нет обложек», чтобы аккуратно заполнить пустые обложки в SonoraRust, не трогая уже имеющиеся.",
+        labelEn: "Standalone Cover Archive & Missing-Covers-Only Smart Import",
+        textEn: "Save all track/playlist covers as clean image files (.zip) or export a cover-pack that fills artwork strictly on target tracks that do not yet have covers."
+      }
+    ]
+  },
+  {
+    version: "1.9.56",
+    code: 246,
+    date: "06 декабря 2026",
+    tag: "Релиз",
+    tagType: "major",
     title: "Защита от случайного быстрого касания диска и просмотр простой обложки по нажатию",
     titleEn: "Quick-Tap Disc Protection & Tap-to-View Simple Cover Showcase",
     summary:

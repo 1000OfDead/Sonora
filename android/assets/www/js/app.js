@@ -10409,6 +10409,8 @@
         </div>
       </div>
 
+      ${window.SonoraBackupUI ? window.SonoraBackupUI.renderCardHtml() : ""}
+
       <div class="settings-card" id="settings-folder-filter-card">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
           <div class="settings-card-title" style="margin-bottom:0;">Фильтр папок для прослушивания</div>
@@ -10482,6 +10484,51 @@
     const ffListEl = body.querySelector("#folder-filter-scroll-list");
     if (ffListEl && prevFfScroll > 0) {
       ffListEl.scrollTop = prevFfScroll;
+    }
+
+    if (window.SonoraBackupUI) {
+      window.SonoraBackupUI.bindCardEvents(body, {
+        state,
+        getUnfilteredLibraryTracks,
+        findTrackById,
+        drainNativeStats: drainNativePlaybackStats,
+        savePrefs,
+        saveUserTracks,
+        saveTrackEdits,
+        saveFavorites,
+        savePlaylists,
+        saveLyrics,
+        savePlayStats,
+        saveCustomThemePresets,
+        applyRuntimePrefs() {
+          if (window.SonoraI18n && typeof window.SonoraI18n.setLanguage === "function") {
+            window.SonoraI18n.setLanguage(state.prefs.language || "ru");
+          }
+          window.SonoraThemeManager.apply(state.prefs);
+          engine.setTrackGapMs(
+            Math.round(
+              (typeof state.prefs.trackGapSec === "number" ? state.prefs.trackGapSec : 1.5) * 1000
+            )
+          );
+          engine.setExtendedVolume(
+            typeof state.prefs.extendedVolume === "number" ? state.prefs.extendedVolume : 100
+          );
+          engine.setEqualizer(
+            state.prefs.eqEnabled,
+            state.prefs.eqBands,
+            state.prefs.bassBoost
+          );
+        },
+        rerenderSettings() {
+          if (state.activeTab === "settings") renderSettingsTab();
+        },
+        refreshAllUi() {
+          renderedTrackKey = "";
+          renderAll();
+        },
+        showToast,
+        haptic
+      });
     }
 
     body.querySelectorAll("[data-ff-mode]").forEach((btn) => {
