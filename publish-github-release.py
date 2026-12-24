@@ -430,6 +430,10 @@ def main():
 
         upload_or_replace_asset(apk_filename, apk_bytes, "application/vnd.android.package-archive")
         upload_or_replace_asset("update.json", update_json_bytes, "application/json")
+        rust_manifest_path = "/home/user/SonoraRust/update-rust.json"
+        if os.path.isfile(rust_manifest_path):
+            with open(rust_manifest_path, "rb") as rmf:
+                upload_or_replace_asset("update-rust.json", rmf.read(), "application/json")
 
         print(f"✓ Релиз опубликован: https://github.com/{REPO}/releases/tag/{tag_name}")
         print(f"✓ Прямая ссылка APK: {apk_download_url}")

@@ -3,8 +3,8 @@
 В репозитории **`1000OfDead/Sonora`** теперь доступны **оба издания плеера**:
 - 🎵 **Обычная `Sonora` (`v1.9.57`, пакет `com.sonora.player`)** — корень ветки [`main`](https://github.com/1000OfDead/Sonora)
   - Скачать APK: [**`Sonora-v1.9.57.apk`**](https://github.com/1000OfDead/Sonora/releases/download/v1.9.57/Sonora-v1.9.57.apk)
-- 🦀 **Гибридная `SonoraRust` (`v2.0.2-rs`, пакет `com.sonora.rust`)** — папка [`SonoraRust/`](./SonoraRust) в `main` и ветка [`rust`](https://github.com/1000OfDead/Sonora/tree/rust)
-  - Скачать APK: [**`SonoraRust-v2.0.2-rs.apk`**](https://github.com/1000OfDead/Sonora/releases/download/v2.0.2-rs/SonoraRust-v2.0.2-rs.apk) (релиз [`v2.0.2-rs`](https://github.com/1000OfDead/Sonora/releases/tag/v2.0.2-rs))
+- 🦀 **Гибридная `SonoraRust` (`v2.0.3-rs`, пакет `com.sonora.rust`)** — папка [`SonoraRust/`](./SonoraRust) в `main` и ветка [`rust`](https://github.com/1000OfDead/Sonora/tree/rust)
+  - Скачать APK: [**`SonoraRust-v2.0.3-rs.apk`**](https://github.com/1000OfDead/Sonora/releases/download/v2.0.3-rs/SonoraRust-v2.0.3-rs.apk) (релиз [`v2.0.3-rs`](https://github.com/1000OfDead/Sonora/releases/tag/v2.0.3-rs))
 
 > 💡 **Можно установить обе версии одновременно!** Поскольку у `Sonora` пакет `com.sonora.player`, а у `SonoraRust` — `com.sonora.rust`, Android устанавливает их как два независимых приложения рядом друг с другом без затирания данных.
 
@@ -12,7 +12,7 @@
 
 ## 1. Сводная таблица отличий
 
-| Категория | Обычная **Sonora (`v1.9.57`)** | **SonoraRust (`v2.0.2-rs`)** |
+| Категория | Обычная **Sonora (`v1.9.57`)** | **SonoraRust (`v2.0.3-rs`)** |
 |---|---|---|
 | **Имя пакета Android** | `com.sonora.player` | **`com.sonora.rust`** *(параллельная установка)* |
 | **Декодирование и вывод звука** | Системный `android.media.MediaPlayer` | **`HybridRustPlayer.java` + `libsonora_rs.so` (Rust):** потоковый `MediaExtractor` + `MediaCodec` (`8/16/24/32-bit PCM`, `IEEE Float PCM`, прямой декодер несжатого `WAV`) → обработка в Rust → `AudioTrack` *(с авто-резервом на `MediaPlayer` для нестандартных потоков)* |
@@ -50,7 +50,7 @@
 
 ## 4. Как перенести медиатеку, иконки и статистику из обычной `Sonora` в `SonoraRust`
 
-В обеих версиях (`Sonora v1.9.57+` и `SonoraRust v2.0.2-rs+`) откройте **«Настройки → Файлы → 📦 Перенос данных и Обложек»**:
+В обеих версиях (`Sonora v1.9.57+` и `SonoraRust v2.0.3-rs+`) откройте **«Настройки → Файлы → 📦 Перенос данных и Обложек»**:
 
 - **Быстрый перенос без дублирования музыки** *(галочка «Включить сами аудиофайлы» выключена)*:
   сохраняет компактный `.zip` со временем прослушивания, счётчиками, избранным, плейлистами, текстами песен, настройками (5 полос эквалайзера автоматически интерполируются в 10 полос Rust DSP) и обложками. При импорте `SonoraRust` сама привязывает всё к уже лежащим на телефоне трекам.

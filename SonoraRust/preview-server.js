@@ -16,7 +16,7 @@ const crypto = require("crypto");
 
 const PORT = Number(process.env.PORT || 3001);
 const WWW_ROOT = path.join(__dirname, "android", "assets", "www");
-const APK_PATH = path.join(__dirname, "SonoraRust-v2.0.2-rs.apk");
+const APK_PATH = path.join(__dirname, "SonoraRust-v2.0.3-rs.apk");
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -3314,18 +3314,18 @@ const server = http.createServer(async (req, res) => {
       sha256 = crypto.createHash("sha256").update(buf).digest("hex");
     }
     const manifest = {
-      versionName: "1.9.56",
-      versionCode: 246,
-      realBuildCount: 77,
-      title: "Защита от случайного быстрого касания диска и просмотр простой обложки по нажатию",
-      summary: "Быстрое случайное касание CD или винила больше не прерывает воспроизведение и не дёргает вращение диска, а одиночное нажатие на обычную обложку в плеере открывает её в полноразмерном окне просмотра.",
+      versionName: "2.0.3-rs",
+      versionCode: 303,
+      realBuildCount: 4,
+      title: "Полноценное внутриприложенческое скачивание и установка обновлений (OTA) как в стандартной Sonora",
+      summary: "Модуль автообновления SonoraRust переведён на безотказный каскад GitHub Releases (github.com/1000OfDead/Sonora) с прямой докачкой APK, проверкой SHA-256 и запуском системного установщика Android.",
       notes: [
-        "Отсутствие остановки и микропаузы при быстром случайном касании CD или винила (захват только при удержании или начале прокрутки)",
-        "Полноразмерный показ простой обложки по одиночному нажатию в плеере с разрешением кадра и сохранением в Галерею"
+        "Прямая докачка обновлений через GitHub Releases (rust-latest + Latest + резервные каналы) без лимитов API",
+        "Универсальный перенос медиатеки, времени прослушивания, избранного, плейлистов и обложек (Sonora ↔ SonoraRust)"
       ],
       sizeBytes,
       sha256,
-      apkUrl: "/Sonora-v1.9.56.apk",
+      apkUrl: "/SonoraRust-v2.0.3-rs.apk",
       publishedAt: new Date().toISOString()
     };
     res.writeHead(200, {
@@ -3347,7 +3347,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {
       "Content-Type": MIME_MAP[".apk"],
       "Content-Length": stat.size,
-      "Content-Disposition": 'attachment; filename="SonoraRust-v2.0.2-rs.apk"'
+      "Content-Disposition": 'attachment; filename="SonoraRust-v2.0.3-rs.apk"'
     });
     fs.createReadStream(APK_PATH).pipe(res);
     return;
