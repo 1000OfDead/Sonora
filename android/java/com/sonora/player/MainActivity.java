@@ -11,6 +11,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentSender;
 import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
@@ -85,6 +86,7 @@ public class MainActivity extends Activity {
     private static final int REQ_WEB_FILE_CHOOSER = 206;
     private static final int REQ_PICK_VIDEO_EXTRACT = 207;
     private static final int REQ_INSTALL_UNKNOWN_APPS = 208;
+    private static final int REQ_WRITE_MEDIA = 209;
 
     private static final String VIRTUAL_HOST = "appassets.sonora.local";
 
@@ -103,6 +105,31 @@ public class MainActivity extends Activity {
     private OnlineAudioManager onlineManager = null;
     private AppUpdateManager appUpdateManager = null;
     private File pendingInstallApkFile = null;
+    private PendingEmbedBatch pendingEmbedBatch = null;
+
+    private static class PendingEmbedJob {
+        String id;
+        String canonicalUriStr;
+        Uri writeTargetUri;
+        long albumId;
+        String fileName;
+        String title;
+        String artist;
+        String album;
+        String oldArtUrl;
+        String coverAction;
+        File taggedTempFile;
+        byte[] embeddedCoverBytes;
+        long finalSizeBytes;
+        boolean written;
+        String resolvedArtUrl;
+    }
+
+    private static class PendingEmbedBatch {
+        String reqId;
+        final List<PendingEmbedJob> allJobs = new ArrayList<>();
+        final List<PendingEmbedJob> pendingConsentJobs = new ArrayList<>();
+    }
 
     // Buffered startup state if WebView initializes before MusicService finishes binding
     private String pendingQueueJson = null;
@@ -217,7 +244,7 @@ public class MainActivity extends Activity {
         attachServiceListener(MusicService.getActiveInstance());
 
         handleIncomingIntent(getIntent());
-        webView.loadUrl("https://" + VIRTUAL_HOST + "/index.html?v=242");
+        webView.loadUrl("https://" + VIRTUAL_HOST + "/index.html?v=243");
         requestNotificationPermissionIfNeeded();
     }
 
@@ -865,6 +892,16 @@ public class MainActivity extends Activity {
             return;
         }
 
+        if (requestCode == REQ_WRITE_MEDIA) {
+            final PendingEmbedBatch batch = pendingEmbedBatch;
+            pendingEmbedBatch = null;
+            if (batch != null) {
+                final boolean granted = (resultCode == Activity.RESULT_OK);
+                ioPool.execute(() -> finishPendingEmbedBatchAfterConsent(batch, granted));
+            }
+            return;
+        }
+
         if (resultCode != Activity.RESULT_OK || data == null) return;
 
         if (requestCode == REQ_PICK_FILES) {
@@ -1172,8 +1209,8 @@ public class MainActivity extends Activity {
         public String getPlatformInfo() {
             JSONObject o = new JSONObject();
             try {
-                String vName = "1.9.52";
-                int vCode = 242;
+                String vName = "1.9.53";
+                int vCode = 243;
                 try {
                     PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
                     if (pi.versionName != null && !pi.versionName.isEmpty()) {
@@ -1439,6 +1476,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void embedTracksMetadataAndCover(String reqId, String payloadJson) {
+            ioPool.execute(() -> executeEmbedTracksMetadataAndCover(reqId, payloadJson));
+        }
+
+        @JavascriptInterface
         public void saveCoverToGallery(
                 String artUrl,
                 String trackUri,
@@ -1602,7 +1644,7 @@ public class MainActivity extends Activity {
                         conn.setConnectTimeout(10000);
                         conn.setReadTimeout(15000);
                         conn.setInstanceFollowRedirects(true);
-                        conn.setRequestProperty("User-Agent", "SonoraPlayer/1.9.52");
+                        conn.setRequestProperty("User-Agent", "SonoraPlayer/1.9.53");
                         try {
                             if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
                                 return readAllStreamBytes(conn.getInputStream());
@@ -2516,5 +2558,347 @@ public class MainActivity extends Activity {
         public void showToast(String text) {
             runOnUiThread(() -> Toast.makeText(MainActivity.this, text, Toast.LENGTH_SHORT).show());
         }
+    }
+
+    private void executeEmbedTracksMetadataAndCover(String reqId, String payloadJson) {
+        final String safeReqId = reqId != null ? reqId : "";
+        if (onlineManager == null || payloadJson == null || payloadJson.isEmpty()) {
+            emitEmbedBatchErrorToWeb(safeReqId, "empty_payload", false);
+            return;
+        }
+        try {
+            JSONObject root = new JSONObject(payloadJson);
+            String defaultCoverAction = root.optString("coverAction", "keep");
+            String sharedCoverSpec = root.optString("coverDataUrl", "");
+            boolean silent = root.optBoolean("silent", false);
+            JSONArray tracksArr = root.optJSONArray("tracks");
+            if (tracksArr == null || tracksArr.length() == 0) {
+                emitEmbedBatchErrorToWeb(safeReqId, "no_tracks", false);
+                return;
+            }
+
+            OnlineAudioManager.SavedArtwork sharedNewArt = null;
+            if ("set".equals(defaultCoverAction) && !sharedCoverSpec.isEmpty()) {
+                sharedNewArt = onlineManager.prepareCoverArtworkInRam(sharedCoverSpec);
+            }
+
+            PendingEmbedBatch batch = new PendingEmbedBatch();
+            batch.reqId = safeReqId;
+            List<Uri> consentMediaUris = new ArrayList<>();
+            IntentSender recoverableSender = null;
+
+            for (int i = 0; i < tracksArr.length(); i++) {
+                JSONObject item = tracksArr.optJSONObject(i);
+                if (item == null) continue;
+                String id = item.optString("id", "");
+                String uriStr = item.optString("uri", "");
+                String safUriStr = item.optString("safUri", "");
+                if (uriStr.isEmpty() && safUriStr.isEmpty()) continue;
+                String canonicalUriStr = !uriStr.isEmpty() ? uriStr : safUriStr;
+
+                PendingEmbedJob job = new PendingEmbedJob();
+                job.id = id;
+                job.canonicalUriStr = canonicalUriStr;
+                job.albumId = item.optLong("albumId", -1L);
+                job.fileName = item.optString("fileName", "");
+                job.title = item.optString("title", "");
+                job.artist = item.optString("artist", "");
+                job.album = item.optString("album", "");
+                job.oldArtUrl = item.optString("oldArtUrl", "");
+                job.coverAction = item.optString("coverAction", defaultCoverAction);
+
+                Uri readUri = !safUriStr.isEmpty() ? Uri.parse(safUriStr) : Uri.parse(canonicalUriStr);
+                File srcTmp = null;
+                try {
+                    srcTmp = File.createTempFile("sonora_emb_in_", ".tmp", getCacheDir());
+                    InputStream is = null;
+                    try {
+                        is = getContentResolver().openInputStream(readUri);
+                    } catch (Throwable ignored) {
+                        is = null;
+                    }
+                    if (is == null && !canonicalUriStr.equals(readUri.toString())) {
+                        readUri = Uri.parse(canonicalUriStr);
+                        is = getContentResolver().openInputStream(readUri);
+                    }
+                    if (is == null) continue;
+                    try (InputStream closeableIn = is;
+                         FileOutputStream fos = new FileOutputStream(srcTmp)) {
+                        byte[] buf = new byte[32768];
+                        int n;
+                        while ((n = closeableIn.read(buf)) != -1) {
+                            fos.write(buf, 0, n);
+                        }
+                    }
+
+                    OnlineAudioManager.SavedArtwork effectiveArt = null;
+                    if ("set".equals(job.coverAction)) {
+                        String perTrackSpec = item.optString("coverDataUrl", "");
+                        effectiveArt = !perTrackSpec.isEmpty()
+                                ? onlineManager.prepareCoverArtworkInRam(perTrackSpec)
+                                : sharedNewArt;
+                    } else if ("keep".equals(job.coverAction)) {
+                        byte[] existingCov = MediaScanner.loadCoverArtBytes(getApplicationContext(), canonicalUriStr, -1L);
+                        effectiveArt = OnlineAudioManager.wrapExistingJpegBytesAsArtwork(existingCov);
+                    }
+
+                    String existingLyrics = MediaScanner.extractEmbeddedLyrics(getApplicationContext(), canonicalUriStr);
+                    File taggedOut = onlineManager.rewriteExistingAudioFileTagsAndCover(
+                            srcTmp,
+                            job.fileName,
+                            job.title,
+                            job.artist,
+                            job.album,
+                            effectiveArt,
+                            existingLyrics
+                    );
+                    if (taggedOut == null || !taggedOut.exists() || taggedOut.length() < 44L) {
+                        if (taggedOut != null && taggedOut.exists()) {
+                            //noinspection ResultOfMethodCallIgnored
+                            taggedOut.delete();
+                        }
+                        continue;
+                    }
+                    job.taggedTempFile = taggedOut;
+                    job.finalSizeBytes = taggedOut.length();
+                    job.embeddedCoverBytes = (effectiveArt != null) ? effectiveArt.jpegBytes : null;
+                } catch (Throwable prepErr) {
+                    if (job.taggedTempFile != null && job.taggedTempFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        job.taggedTempFile.delete();
+                    }
+                    continue;
+                } finally {
+                    if (srcTmp != null && srcTmp.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        srcTmp.delete();
+                    }
+                }
+
+                batch.allJobs.add(job);
+
+                // Prefer writing via SAF URI first if available, otherwise canonical MediaStore/Document URI
+                boolean wrote = false;
+                SecurityException lastSecEx = null;
+                if (!safUriStr.isEmpty()) {
+                    try {
+                        writeTaggedTempIntoTargetUri(job, Uri.parse(safUriStr));
+                        wrote = true;
+                    } catch (SecurityException se) {
+                        lastSecEx = se;
+                    } catch (Throwable ignored) {}
+                }
+                if (!wrote) {
+                    Uri canonUri = Uri.parse(canonicalUriStr);
+                    job.writeTargetUri = canonUri;
+                    try {
+                        writeTaggedTempIntoTargetUri(job, canonUri);
+                        wrote = true;
+                    } catch (SecurityException se) {
+                        lastSecEx = se;
+                    } catch (Throwable ignored) {}
+                }
+
+                if (wrote) {
+                    finalizeWrittenEmbedJob(job);
+                } else if (!silent && lastSecEx != null && canonicalUriStr.startsWith("content://media/")) {
+                    batch.pendingConsentJobs.add(job);
+                    consentMediaUris.add(Uri.parse(canonicalUriStr));
+                    if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q
+                            && lastSecEx instanceof android.app.RecoverableSecurityException
+                            && recoverableSender == null) {
+                        recoverableSender = ((android.app.RecoverableSecurityException) lastSecEx)
+                                .getUserAction()
+                                .getActionIntent()
+                                .getIntentSender();
+                    }
+                } else {
+                    cleanupEmbedJobTempFile(job);
+                }
+            }
+
+            if (!batch.pendingConsentJobs.isEmpty() && !silent) {
+                try {
+                    IntentSender sender = null;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !consentMediaUris.isEmpty()) {
+                        PendingIntent pi = MediaStore.createWriteRequest(getContentResolver(), consentMediaUris);
+                        sender = pi.getIntentSender();
+                    } else if (recoverableSender != null) {
+                        sender = recoverableSender;
+                    }
+                    if (sender != null) {
+                        final IntentSender finalSender = sender;
+                        pendingEmbedBatch = batch;
+                        runOnUiThread(() -> {
+                            try {
+                                startIntentSenderForResult(finalSender, REQ_WRITE_MEDIA, null, 0, 0, 0);
+                            } catch (Throwable launchErr) {
+                                pendingEmbedBatch = null;
+                                ioPool.execute(() -> finishPendingEmbedBatchAfterConsent(batch, false));
+                            }
+                        });
+                        return;
+                    }
+                } catch (Throwable ignored) {}
+                for (PendingEmbedJob pj : batch.pendingConsentJobs) {
+                    cleanupEmbedJobTempFile(pj);
+                }
+                batch.pendingConsentJobs.clear();
+            }
+
+            emitEmbedBatchSuccessToWeb(batch, false);
+        } catch (Throwable e) {
+            emitEmbedBatchErrorToWeb(safeReqId, e.getMessage() != null ? e.getMessage() : "embed_error", false);
+        }
+    }
+
+    private void finishPendingEmbedBatchAfterConsent(PendingEmbedBatch batch, boolean granted) {
+        if (batch == null) return;
+        if (granted) {
+            for (PendingEmbedJob job : batch.pendingConsentJobs) {
+                try {
+                    if (job.taggedTempFile != null && job.taggedTempFile.exists() && job.writeTargetUri != null) {
+                        writeTaggedTempIntoTargetUri(job, job.writeTargetUri);
+                        finalizeWrittenEmbedJob(job);
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    cleanupEmbedJobTempFile(job);
+                }
+            }
+        } else {
+            for (PendingEmbedJob job : batch.pendingConsentJobs) {
+                cleanupEmbedJobTempFile(job);
+            }
+        }
+        batch.pendingConsentJobs.clear();
+        emitEmbedBatchSuccessToWeb(batch, !granted);
+    }
+
+    private void writeTaggedTempIntoTargetUri(PendingEmbedJob job, Uri targetUri) throws Exception {
+        MusicService svc = getServiceOrActive();
+        long[] suspended = (svc != null) ? svc.suspendActiveTrackForFileRewrite(job.id, job.canonicalUriStr) : null;
+        try {
+            OnlineAudioManager.overwriteContentUriFromFile(getApplicationContext(), targetUri, job.taggedTempFile);
+            job.written = true;
+            if (job.canonicalUriStr != null && job.canonicalUriStr.startsWith("content://media/")) {
+                try {
+                    ContentValues cv = new ContentValues();
+                    if (job.title != null && !job.title.trim().isEmpty()) {
+                        cv.put(MediaStore.Audio.Media.TITLE, job.title.trim());
+                    }
+                    if (job.artist != null && !job.artist.trim().isEmpty()) {
+                        cv.put(MediaStore.Audio.Media.ARTIST, job.artist.trim());
+                    }
+                    if (job.album != null && !job.album.trim().isEmpty()) {
+                        cv.put(MediaStore.Audio.Media.ALBUM, job.album.trim());
+                    }
+                    if (cv.size() > 0) {
+                        getContentResolver().update(Uri.parse(job.canonicalUriStr), cv, null, null);
+                    }
+                } catch (Throwable ignored) {}
+            }
+        } finally {
+            if (suspended != null && svc != null) {
+                svc.resumeActiveTrackAfterFileRewrite(suspended[1] == 1L, suspended[2]);
+            }
+        }
+    }
+
+    private void finalizeWrittenEmbedJob(PendingEmbedJob job) {
+        cleanupEmbedJobTempFile(job);
+
+        long stamp = System.currentTimeMillis() % 10000000L;
+        MediaScanner.invalidateCoverArtCache(job.canonicalUriStr, job.albumId);
+        if (job.embeddedCoverBytes != null && job.embeddedCoverBytes.length >= 32) {
+            MediaScanner.putCoverArtCache(job.canonicalUriStr, job.albumId, job.embeddedCoverBytes);
+            job.resolvedArtUrl = MediaScanner.buildArtUrl(job.canonicalUriStr, job.albumId) + "&cv=" + stamp;
+        } else if ("clear".equals(job.coverAction)) {
+            job.resolvedArtUrl = "__none__";
+        } else {
+            job.resolvedArtUrl = MediaScanner.buildArtUrl(job.canonicalUriStr, job.albumId) + "&cv=" + stamp;
+        }
+
+        MusicService svc = getServiceOrActive();
+        if (svc != null && job.id != null && !job.id.isEmpty()) {
+            svc.updateTrackMetadataById(job.id, job.title, job.artist, job.album, job.resolvedArtUrl);
+        }
+        try {
+            getContentResolver().notifyChange(Uri.parse(job.canonicalUriStr), null);
+        } catch (Throwable ignored) {}
+    }
+
+    private void cleanupEmbedJobTempFile(PendingEmbedJob job) {
+        if (job != null && job.taggedTempFile != null && job.taggedTempFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            job.taggedTempFile.delete();
+        }
+    }
+
+    private void deleteOldCustomCoverIfTrackOwned(String oldArtUrl) {
+        if (oldArtUrl == null || !oldArtUrl.contains("/custom_art/")) return;
+        try {
+            int idx = oldArtUrl.lastIndexOf("/custom_art/");
+            String filePart = oldArtUrl.substring(idx + "/custom_art/".length());
+            int qIdx = filePart.indexOf('?');
+            if (qIdx >= 0) filePart = filePart.substring(0, qIdx);
+            filePart = new File(filePart).getName();
+            if ("widget_inline_wp.jpg".equals(filePart)) return;
+            File f = new File(new File(getFilesDir(), "covers"), filePart);
+            if (f.exists() && f.isFile()) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void emitEmbedBatchSuccessToWeb(PendingEmbedBatch batch, boolean denied) {
+        try {
+            JSONObject res = new JSONObject();
+            JSONArray updated = new JSONArray();
+            int writtenCount = 0;
+            for (PendingEmbedJob job : batch.allJobs) {
+                if (!job.written) continue;
+                writtenCount++;
+                JSONObject item = new JSONObject();
+                item.put("id", job.id != null ? job.id : "");
+                item.put("uri", job.canonicalUriStr != null ? job.canonicalUriStr : "");
+                item.put("artUrl", job.resolvedArtUrl != null ? job.resolvedArtUrl : "");
+                item.put("sizeBytes", job.finalSizeBytes);
+                item.put("title", job.title != null ? job.title : "");
+                item.put("artist", job.artist != null ? job.artist : "");
+                item.put("album", job.album != null ? job.album : "");
+                updated.put(item);
+            }
+            res.put("ok", writtenCount > 0);
+            res.put("writtenCount", writtenCount);
+            res.put("totalCount", batch.allJobs.size());
+            res.put("denied", denied);
+            res.put("items", updated);
+            final String jsonStr = res.toString();
+            final String qReqId = JSONObject.quote(batch.reqId != null ? batch.reqId : "");
+            runOnUiThread(() -> {
+                if (webView != null) {
+                    webView.clearCache(false);
+                }
+                evalJs("window.onAndroidEmbedMetadataResult && window.onAndroidEmbedMetadataResult("
+                        + qReqId + ", " + jsonStr + ");");
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    private void emitEmbedBatchErrorToWeb(String reqId, String error, boolean denied) {
+        try {
+            JSONObject res = new JSONObject();
+            res.put("ok", false);
+            res.put("writtenCount", 0);
+            res.put("denied", denied);
+            res.put("error", error != null ? error : "error");
+            res.put("items", new JSONArray());
+            final String jsonStr = res.toString();
+            final String qReqId = JSONObject.quote(reqId != null ? reqId : "");
+            runOnUiThread(() -> evalJs("window.onAndroidEmbedMetadataResult && window.onAndroidEmbedMetadataResult("
+                    + qReqId + ", " + jsonStr + ");"));
+        } catch (Throwable ignored) {}
     }
 }

@@ -16,9 +16,9 @@ const crypto = require("crypto");
 
 const PORT = Number(process.env.PORT || 3000);
 const WWW_ROOT = path.join(__dirname, "android", "assets", "www");
-const APK_PATH = fs.existsSync("/home/user/Sonora-v1.9.52.apk")
-  ? "/home/user/Sonora-v1.9.52.apk"
-  : path.join(__dirname, "dist", "Sonora-v1.9.52.apk");
+const APK_PATH = fs.existsSync("/home/user/Sonora-v1.9.53.apk")
+  ? "/home/user/Sonora-v1.9.53.apk"
+  : path.join(__dirname, "dist", "Sonora-v1.9.53.apk");
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -3315,19 +3315,19 @@ const server = http.createServer(async (req, res) => {
       sha256 = crypto.createHash("sha256").update(buf).digest("hex");
     }
     const manifest = {
-      versionName: "1.9.52",
-      versionCode: 242,
-      realBuildCount: 73,
-      title: "Онлайн-поиск обложек треков, чистое окно тегов и перелистывание разделов свайпом",
-      summary: "В окне «Обложка и теги» добавлен мгновенный поиск HD-обложек из интернета (iTunes HD, Deezer HD, YT Music, SoundCloud, Bandcamp, Hitmotop), убрана дублирующая зелёная галочка сверху и повторы слова «обложку» на кнопках, а также включено по умолчанию перелистывание между разделами свайпом.",
+      versionName: "1.9.53",
+      versionCode: 243,
+      realBuildCount: 74,
+      title: "Прямое вшивание обложек и тегов внутрь аудиофайлов без хранения в памяти приложения",
+      summary: "Выбранные из галереи, найденные онлайн и восстановленные обложки, а также отредактированные теги теперь вшиваются напрямую внутрь самих аудиофайлов (MP3, M4A/MP4, FLAC, OGG Vorbis, OPUS, WAV) и не занимают память приложения.",
       notes: [
-        "Онлайн-поиск квадратных HD-обложек в «Обложка и теги» по 6 базам и по прямой HTTPS-ссылке с возможностью кадрирования",
-        "Чистая шапка без дублирующей верхней зелёной галочки и лаконичные кнопки «Из галереи», «Найти в сети», «Скачать», «Сбросить»",
-        "Плавное горизонтальное перелистывание между разделами приложения свайпом (включено по умолчанию, настраивается в «Настройки → Темы»)"
+        "Прямое бинарное вшивание обложек и тегов в контейнеры MP3, M4A/MP4, FLAC, OGG Vorbis, OPUS и WAV",
+        "Ноль лишних .jpg-файлов во внутреннем хранилище приложения + автоматический перенос ранее сохранённых обложек треков внутрь файлов",
+        "Бесшовная перезапись прямо во время воспроизведения и поддержка системного разрешения записи Android 10–14"
       ],
       sizeBytes,
       sha256,
-      apkUrl: "/Sonora-v1.9.52.apk",
+      apkUrl: "/Sonora-v1.9.53.apk",
       publishedAt: new Date().toISOString()
     };
     res.writeHead(200, {
@@ -3349,7 +3349,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {
       "Content-Type": MIME_MAP[".apk"],
       "Content-Length": stat.size,
-      "Content-Disposition": 'attachment; filename="Sonora-v1.9.52.apk"'
+      "Content-Disposition": 'attachment; filename="Sonora-v1.9.53.apk"'
     });
     fs.createReadStream(APK_PATH).pipe(res);
     return;

@@ -2,18 +2,54 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "1.9.52";
-window.SONORA_BUILD_NUMBER = 242;
-window.SONORA_REAL_BUILD_COUNT = 73;
-window.SONORA_RELEASE_DATE = "24.12.2026";
+window.SONORA_APP_VERSION = "1.9.53";
+window.SONORA_BUILD_NUMBER = 243;
+window.SONORA_REAL_BUILD_COUNT = 74;
+window.SONORA_RELEASE_DATE = "06.12.2026";
 
 window.SONORA_CHANGELOG = [
+  {
+    version: "1.9.53",
+    code: 243,
+    date: "06 декабря 2026",
+    tag: "Актуальный релиз",
+    tagType: "current",
+    title: "Прямое вшивание обложек и тегов внутрь аудиофайлов без хранения в памяти приложения",
+    titleEn: "Direct Cover & Tag Embedding Inside Audio Files Without App Storage Bloat",
+    summary:
+      "Выбранные из галереи, найденные онлайн и восстановленные обложки, а также отредактированные теги (название, исполнитель, альбом) теперь вшиваются напрямую внутрь самих аудиофайлов (MP3, M4A/MP4, FLAC, OGG Vorbis, OPUS, WAV) и не занимают память приложения.",
+    summaryEn:
+      "Covers picked from gallery, found online, or restored, along with edited tags (title, artist, album), are now embedded directly inside the audio track files themselves (MP3, M4A/MP4, FLAC, OGG Vorbis, OPUS, WAV) without storing separate image files in private app storage.",
+    changes: [
+      {
+        type: "new",
+        label: "Прямое вшивание обложек и тегов в контейнеры MP3, M4A/MP4, FLAC, OGG/OPUS и WAV",
+        text: "При сохранении изменений в окне «Обложка и теги» и при быстрой смене обложки изображение и метаданные записываются напрямую в аудиофайл (`ID3v2.3 APIC`, `MP4 ilst/covr` со сдвигом `stco/co64`, `FLAC METADATA_BLOCK_PICTURE`, `Ogg/Opus METADATA_BLOCK_PICTURE`, `WAV id3 `). Обложка остаётся внутри трека при копировании и отправке файла.",
+        labelEn: "Direct Binary Cover & Tag Embedding Across MP3, M4A/MP4, FLAC, OGG/OPUS & WAV",
+        textEn: "Saving in Cover & Tags or changing a track cover writes artwork and metadata directly into the audio container (`ID3v2.3 APIC`, `MP4 ilst/covr`, `FLAC/Ogg/Opus METADATA_BLOCK_PICTURE`, `WAV id3 `) so covers travel with the file everywhere."
+      },
+      {
+        type: "perf",
+        label: "Ноль лишних файлов в памяти приложения + автоперенос старых обложек",
+        text: "Скачанные и выбранные обложки треков больше не сохраняются отдельными `.jpg`-файлами во внутреннем хранилище Sonora (`files/covers/`), а ранее сохранённые пользовательские обложки доступных треков автоматически переносятся внутрь самих аудиофайлов с очисткой кэша.",
+        labelEn: "Zero Private Storage Cover Bloat & Automatic Legacy Cover Migration",
+        textEn: "Downloaded and selected track covers no longer create separate `.jpg` files in Sonora's private storage, and legacy custom covers on writable tracks are automatically embedded into the audio files and cleaned up."
+      },
+      {
+        type: "fix",
+        label: "Безопасная перезапись активного трека и поддержка Android Scoped Storage",
+        text: "Если редактируется прямо сейчас играющий трек, движок аккуратно переоткрывает обновлённый файл с той же миллисекунды воспроизведения, а для внешних системных треков поддерживается стандартный системный запрос разрешения на запись Android 10–14.",
+        labelEn: "Seamless Active-Track Rewrite & Android 10–14 Write Consent",
+        textEn: "Editing the currently playing track seamlessly reloads at the exact playback position, and external MediaStore files prompt Android's standard write consent sheet when needed."
+      }
+    ]
+  },
   {
     version: "1.9.52",
     code: 242,
     date: "24 декабря 2026",
-    tag: "Актуальный релиз",
-    tagType: "current",
+    tag: "Предыдущий релиз",
+    tagType: "prev",
     title: "Онлайн-поиск обложек треков, чистое окно тегов и перелистывание разделов свайпом",
     titleEn: "Online Track Cover Search, Clean Tags Modal & Swipe Section Navigation",
     summary:

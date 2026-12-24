@@ -897,7 +897,16 @@
     "🔌 Наушники отключены": "🔌 Headphones disconnected",
     "Скоро": "Soon",
     "Новые обложки скоро": "New covers soon",
-    "← Назад": "← Back"
+    "← Назад": "← Back",
+    "✓ Обложка выбрана — нажмите «Сохранить изменения»": "✓ Cover selected — tap 'Save Changes'",
+    "⏳ Вшиваем в файл...": "⏳ Embedding into file...",
+    "⏳ Вшиваем обложку в аудиофайл...": "⏳ Embedding cover into audio file...",
+    "✓ Обложка вшита в аудиофайл!": "✓ Cover embedded directly into audio file!",
+    "✓ Обложка и теги вшиты в аудиофайл!": "✓ Cover & tags embedded directly into audio file!",
+    "Разрешите изменение аудиофайла для вшивания обложки": "Allow modifying the audio file to embed the cover",
+    "Разрешите изменение аудиофайла, чтобы вшить обложку внутрь трека": "Allow modifying the audio file to embed the cover inside the track",
+    "Не удалось вшить обложку в этот формат файла": "Could not embed cover into this file format",
+    "Не удалось перезаписать контейнер этого файла": "Could not rewrite this file container"
   };
 
   const MONTHS_RU_TO_EN = {

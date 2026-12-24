@@ -15,6 +15,7 @@ import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.util.Base64;
 import android.util.LruCache;
 
 import org.json.JSONArray;
@@ -259,6 +260,19 @@ public class MediaScanner {
         if (albumId != -1L) {
             ART_CACHE.put(uriStr + "|-1", store);
             THUMB_CACHE.remove(uriStr + "|-1");
+        }
+    }
+
+    public static void invalidateCoverArtCache(String uriStr, long albumId) {
+        if (uriStr == null || uriStr.isEmpty()) return;
+        String[] keys = new String[]{
+                uriStr + "|" + albumId,
+                uriStr + "|-1",
+                uriStr + "|0"
+        };
+        for (String k : keys) {
+            ART_CACHE.remove(k);
+            THUMB_CACHE.remove(k);
         }
     }
 
@@ -681,6 +695,19 @@ public class MediaScanner {
                     byte[] mp4Cov = parseMp4Covr(ch, 0L, fileSize, 0);
                     if (mp4Cov != null && mp4Cov.length > 32) return mp4Cov;
                 }
+
+                // D. Ogg Vorbis / Opus ('OggS' -> METADATA_BLOCK_PICTURE)
+                if (magic[0] == 'O' && magic[1] == 'g' && magic[2] == 'g' && magic[3] == 'S') {
+                    byte[] oggPic = parseOggCover(ch, fileSize);
+                    if (oggPic != null && oggPic.length > 32) return oggPic;
+                }
+
+                // E. WAV ('RIFF'....'WAVE' -> 'id3 ' / 'ID3 ' chunk)
+                if (magic[0] == 'R' && magic[1] == 'I' && magic[2] == 'F' && magic[3] == 'F'
+                        && magic[8] == 'W' && magic[9] == 'A' && magic[10] == 'V' && magic[11] == 'E') {
+                    byte[] wavPic = parseWavId3Cover(ch, fileSize);
+                    if (wavPic != null && wavPic.length > 32) return wavPic;
+                }
             }
         } catch (Throwable ignored) {}
         return null;
@@ -896,6 +923,170 @@ public class MediaScanner {
             }
             pos += bLen;
             if (isLast) break;
+        }
+        return null;
+    }
+
+    private static byte[] decodeFlacPictureBlockBytes(byte[] block) {
+        if (block == null || block.length <= 32) return null;
+        try {
+            ByteBuffer bb = ByteBuffer.wrap(block);
+            bb.getInt(); // picType
+            int mimeLen = bb.getInt();
+            if (mimeLen >= 0 && mimeLen < 128 && bb.remaining() > mimeLen + 20) {
+                bb.position(bb.position() + mimeLen);
+                int descLen = bb.getInt();
+                if (descLen >= 0 && bb.remaining() >= descLen + 20) {
+                    bb.position(bb.position() + descLen + 16);
+                    int dataLen = bb.getInt();
+                    if (dataLen > 32 && dataLen <= bb.remaining()) {
+                        byte[] img = new byte[dataLen];
+                        bb.get(img);
+                        return img;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        int off = findImageMagicOffset(block, 0, Math.min(block.length, 256));
+        if (off >= 0 && block.length - off > 32) {
+            byte[] img = new byte[block.length - off];
+            System.arraycopy(block, off, img, 0, img.length);
+            return img;
+        }
+        return null;
+    }
+
+    private static byte[] parseOggCover(FileChannel ch, long fileSize) throws Exception {
+        long pos = 0L;
+        int pageIdx = 0;
+        ByteArrayOutputStream commentPacket = new ByteArrayOutputStream(8192);
+        boolean collectingComment = false;
+
+        while (pos + 27L <= fileSize && pageIdx < 64) {
+            byte[] hdr = readAt(ch, pos, 27);
+            if (hdr == null || hdr.length < 27
+                    || hdr[0] != 'O' || hdr[1] != 'g' || hdr[2] != 'g' || hdr[3] != 'S') {
+                break;
+            }
+            int numSegs = hdr[26] & 0xFF;
+            if (pos + 27L + numSegs > fileSize) break;
+            byte[] segTable = numSegs > 0 ? readAt(ch, pos + 27L, numSegs) : new byte[0];
+            if (segTable == null || segTable.length < numSegs) break;
+
+            int bodyLen = 0;
+            for (int i = 0; i < numSegs; i++) bodyLen += (segTable[i] & 0xFF);
+            long bodyPos = pos + 27L + numSegs;
+            if (bodyPos + bodyLen > fileSize) break;
+
+            if (pageIdx >= 1) {
+                if (!collectingComment && pageIdx == 1) {
+                    collectingComment = true;
+                }
+                if (collectingComment && bodyLen > 0) {
+                    if (commentPacket.size() + bodyLen > 12 * 1024 * 1024) break;
+                    byte[] body = readAt(ch, bodyPos, bodyLen);
+                    if (body == null) break;
+                    int segCursor = 0;
+                    boolean packetFinished = false;
+                    for (int i = 0; i < numSegs; i++) {
+                        int sLen = segTable[i] & 0xFF;
+                        if (segCursor + sLen <= body.length) {
+                            commentPacket.write(body, segCursor, sLen);
+                        }
+                        segCursor += sLen;
+                        if (sLen < 255) {
+                            packetFinished = true;
+                            break;
+                        }
+                    }
+                    if (packetFinished) break;
+                }
+            }
+            pos = bodyPos + bodyLen;
+            pageIdx++;
+        }
+
+        byte[] pkt = commentPacket.toByteArray();
+        if (pkt.length < 16) return null;
+        int offset = -1;
+        if (pkt.length >= 15 && pkt[0] == 0x03 && pkt[1] == 'v' && pkt[2] == 'o'
+                && pkt[3] == 'r' && pkt[4] == 'b' && pkt[5] == 'i' && pkt[6] == 's') {
+            offset = 7;
+        } else if (pkt.length >= 16 && pkt[0] == 'O' && pkt[1] == 'p' && pkt[2] == 'u'
+                && pkt[3] == 's' && pkt[4] == 'T' && pkt[5] == 'a' && pkt[6] == 'g' && pkt[7] == 's') {
+            offset = 8;
+        }
+        if (offset < 0 || offset + 4 > pkt.length) return null;
+
+        ByteBuffer le = ByteBuffer.wrap(pkt).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        le.position(offset);
+        int vendorLen = le.getInt();
+        if (vendorLen < 0 || le.remaining() < vendorLen + 4) return null;
+        le.position(le.position() + vendorLen);
+        int count = le.getInt();
+        for (int i = 0; i < count && i < 256 && le.remaining() >= 4; i++) {
+            int cLen = le.getInt();
+            if (cLen < 0 || cLen > le.remaining()) break;
+            int start = le.position();
+            le.position(start + cLen);
+            if (cLen > 23) {
+                String prefix = new String(pkt, start, 23, StandardCharsets.US_ASCII);
+                if ("METADATA_BLOCK_PICTURE=".equalsIgnoreCase(prefix)) {
+                    String b64 = new String(pkt, start + 23, cLen - 23, StandardCharsets.US_ASCII).trim();
+                    byte[] block = Base64.decode(b64, Base64.DEFAULT);
+                    byte[] img = decodeFlacPictureBlockBytes(block);
+                    if (img != null && img.length > 32) return img;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static byte[] parseWavId3Cover(FileChannel ch, long fileSize) throws Exception {
+        long pos = 12L;
+        while (pos + 8L <= fileSize) {
+            byte[] chdr = readAt(ch, pos, 8);
+            if (chdr == null || chdr.length < 8) break;
+            String cid = new String(chdr, 0, 4, StandardCharsets.ISO_8859_1);
+            long cSize = (chdr[4] & 0xFFL)
+                    | ((chdr[5] & 0xFFL) << 8)
+                    | ((chdr[6] & 0xFFL) << 16)
+                    | ((chdr[7] & 0xFFL) << 24);
+            long dataStart = pos + 8L;
+            if (cSize < 0 || dataStart + cSize > fileSize) break;
+            if (("id3 ".equalsIgnoreCase(cid) || "ID32".equalsIgnoreCase(cid)) && cSize > 32 && cSize <= 14 * 1024 * 1024) {
+                byte[] id3 = readAt(ch, dataStart, (int) cSize);
+                if (id3 != null && id3.length > 16 && id3[0] == 'I' && id3[1] == 'D' && id3[2] == '3') {
+                    int ver = id3[3] & 0xFF;
+                    int flags = id3[5] & 0xFF;
+                    int p = 10;
+                    if ((flags & 0x40) != 0 && p + 4 <= id3.length) {
+                        int extSz = ((id3[p] & 0x7F) << 21) | ((id3[p + 1] & 0x7F) << 14)
+                                | ((id3[p + 2] & 0x7F) << 7) | (id3[p + 3] & 0x7F);
+                        p += (ver == 3 ? 4 + extSz : extSz);
+                    }
+                    while (p + 10 <= id3.length && id3[p] != 0) {
+                        String fid = new String(id3, p, 4, StandardCharsets.ISO_8859_1);
+                        int fSize = ver == 4
+                                ? (((id3[p + 4] & 0x7F) << 21) | ((id3[p + 5] & 0x7F) << 14)
+                                        | ((id3[p + 6] & 0x7F) << 7) | (id3[p + 7] & 0x7F))
+                                : (((id3[p + 4] & 0xFF) << 24) | ((id3[p + 5] & 0xFF) << 16)
+                                        | ((id3[p + 6] & 0xFF) << 8) | (id3[p + 7] & 0xFF));
+                        p += 10;
+                        if (fSize <= 0 || p + fSize > id3.length) break;
+                        if ("APIC".equals(fid) && fSize > 16) {
+                            int off = findImageMagicOffset(id3, p, Math.min(p + fSize, p + 256));
+                            if (off >= p && (p + fSize - off) > 32) {
+                                byte[] img = new byte[(p + fSize) - off];
+                                System.arraycopy(id3, off, img, 0, img.length);
+                                return img;
+                            }
+                        }
+                        p += fSize;
+                    }
+                }
+            }
+            pos = dataStart + cSize + ((cSize & 1L) != 0 ? 1L : 0L);
         }
         return null;
     }

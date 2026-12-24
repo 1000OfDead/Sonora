@@ -23,6 +23,7 @@ import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
 import android.util.Base64;
 
@@ -213,7 +214,7 @@ public class OnlineAudioManager {
         }
         String pId = identifyTrustedPlatformId(host);
         if ("lyrics_lrclib".equals(pId) || "lyrics_lrccx".equals(pId)) {
-            return "SonoraPlayer/1.9.52 (https://github.com/1000OfDead/Sonora)";
+            return "SonoraPlayer/1.9.53 (https://github.com/1000OfDead/Sonora)";
         }
         if ("bandcamp".equals(pId) || "archive".equals(pId)) {
             return NATIVE_APP_USER_AGENT;
@@ -237,7 +238,7 @@ public class OnlineAudioManager {
         }
     }
 
-    private static class SavedArtwork {
+    public static class SavedArtwork {
         final String virtualUrl;
         final byte[] jpegBytes;
         final int width;
@@ -5711,11 +5712,13 @@ public class OnlineAudioManager {
                 return embedM4aTagsAndCover(sourceAudio, title, artist, album, art, lyrics);
             }
             if ("flac".equalsIgnoreCase(ext)) {
-                boolean hasArt = art != null && art.jpegBytes != null && art.jpegBytes.length > 0;
-                boolean hasLyr = lyrics != null && !lyrics.trim().isEmpty();
-                if (hasArt || hasLyr) {
-                    return embedFlacPictureBlock(sourceAudio, title, artist, album, art, lyrics);
-                }
+                return embedFlacPictureBlock(sourceAudio, title, artist, album, art, lyrics);
+            }
+            if ("ogg".equalsIgnoreCase(ext) || "opus".equalsIgnoreCase(ext) || "oga".equalsIgnoreCase(ext)) {
+                return embedOggOrOpusTagsAndCover(sourceAudio, title, artist, album, art, lyrics);
+            }
+            if ("wav".equalsIgnoreCase(ext)) {
+                return embedWavId3TagsAndCover(sourceAudio, title, artist, album, art, lyrics);
             }
         } catch (Throwable ignored) {}
         return sourceAudio;
@@ -6111,7 +6114,7 @@ public class OnlineAudioManager {
             raf.readFully(moovBody);
 
             byte[] udtaBox = buildM4aUdtaBox(title, artist, album, art, lyrics);
-            if (udtaBox.length == 0) return sourceM4a;
+            boolean hadExistingUdta = false;
 
             ByteArrayOutputStream newBodyOut = new ByteArrayOutputStream(bodyLen + udtaBox.length);
             int p = 0;
@@ -6127,12 +6130,17 @@ public class OnlineAudioManager {
                     newBodyOut.write(moovBody, p, bodyLen - p);
                     break;
                 }
-                if (!"udta".equals(cType)) {
+                if ("udta".equals(cType)) {
+                    hadExistingUdta = true;
+                } else {
                     newBodyOut.write(moovBody, p, (int) cSize);
                 }
                 p += (int) cSize;
             }
-            newBodyOut.write(udtaBox);
+            if (udtaBox.length == 0 && !hadExistingUdta) return sourceM4a;
+            if (udtaBox.length > 0) {
+                newBodyOut.write(udtaBox);
+            }
 
             byte[] newMoovBody = newBodyOut.toByteArray();
             int newMoovTotal = 8 + newMoovBody.length;
@@ -6301,15 +6309,20 @@ public class OnlineAudioManager {
         long audioOffset = 0L;
         try (RandomAccessFile raf = new RandomAccessFile(sourceMp3, "r")) {
             byte[] hdr = new byte[10];
-            if (raf.read(hdr) == 10 && hdr[0] == 'I' && hdr[1] == 'D' && hdr[2] == '3') {
+            while (audioOffset + 10L < fileLen) {
+                raf.seek(audioOffset);
+                if (raf.read(hdr) != 10 || hdr[0] != 'I' || hdr[1] != 'D' || hdr[2] != '3') {
+                    break;
+                }
                 int syncSize = ((hdr[6] & 0x7F) << 21)
                         | ((hdr[7] & 0x7F) << 14)
                         | ((hdr[8] & 0x7F) << 7)
                         | (hdr[9] & 0x7F);
-                long candidate = 10L + syncSize + (((hdr[5] & 0x10) != 0) ? 10L : 0L);
-                if (candidate < fileLen) {
-                    audioOffset = candidate;
+                long candidate = audioOffset + 10L + syncSize + (((hdr[5] & 0x10) != 0) ? 10L : 0L);
+                if (candidate <= audioOffset || candidate >= fileLen) {
+                    break;
                 }
+                audioOffset = candidate;
             }
         }
 
@@ -6343,23 +6356,25 @@ public class OnlineAudioManager {
         }
 
         byte[] framesBytes = frames.toByteArray();
-        if (framesBytes.length == 0) return sourceMp3;
+        if (framesBytes.length == 0 && audioOffset <= 0L) return sourceMp3;
 
         File outMp3 = new File(sourceMp3.getParentFile(), sourceMp3.getName() + ".tagged");
         try (FileOutputStream fos = new FileOutputStream(outMp3);
              RandomAccessFile raf = new RandomAccessFile(sourceMp3, "r")) {
-            int sz = framesBytes.length;
-            byte[] id3Header = new byte[]{
-                    'I', 'D', '3',
-                    0x03, 0x00, // ID3v2.3.0
-                    0x00,       // flags
-                    (byte) ((sz >> 21) & 0x7F),
-                    (byte) ((sz >> 14) & 0x7F),
-                    (byte) ((sz >> 7) & 0x7F),
-                    (byte) (sz & 0x7F)
-            };
-            fos.write(id3Header);
-            fos.write(framesBytes);
+            if (framesBytes.length > 0) {
+                int sz = framesBytes.length;
+                byte[] id3Header = new byte[]{
+                        'I', 'D', '3',
+                        0x03, 0x00, // ID3v2.3.0
+                        0x00,       // flags
+                        (byte) ((sz >> 21) & 0x7F),
+                        (byte) ((sz >> 14) & 0x7F),
+                        (byte) ((sz >> 7) & 0x7F),
+                        (byte) (sz & 0x7F)
+                };
+                fos.write(id3Header);
+                fos.write(framesBytes);
+            }
 
             raf.seek(audioOffset);
             byte[] buf = new byte[16384];
@@ -6405,113 +6420,746 @@ public class OnlineAudioManager {
             String lyrics
     ) throws IOException {
         boolean hasArt = art != null && art.jpegBytes != null && art.jpegBytes.length > 0 && art.jpegBytes.length <= 15 * 1024 * 1024;
-        boolean hasLyr = lyrics != null && !lyrics.trim().isEmpty();
-        if (!hasArt && !hasLyr) return sourceFlac;
+        boolean hasText = (title != null && !title.trim().isEmpty())
+                || (artist != null && !artist.trim().isEmpty())
+                || (album != null && !album.trim().isEmpty())
+                || (lyrics != null && !lyrics.trim().isEmpty());
 
         try (RandomAccessFile raf = new RandomAccessFile(sourceFlac, "r")) {
-            if (raf.length() < 42) return sourceFlac;
+            long fileLen = raf.length();
+            if (fileLen < 42L) return sourceFlac;
             byte[] magic = new byte[4];
             raf.readFully(magic);
             if (magic[0] != 'f' || magic[1] != 'L' || magic[2] != 'a' || magic[3] != 'C') {
                 return sourceFlac;
             }
-            byte[] block0Hdr = new byte[4];
-            raf.readFully(block0Hdr);
-            int origIsLast = block0Hdr[0] & 0x80;
-            int block0Type = block0Hdr[0] & 0x7F;
-            int block0Len = ((block0Hdr[1] & 0xFF) << 16) | ((block0Hdr[2] & 0xFF) << 8) | (block0Hdr[3] & 0xFF);
-            if (block0Type != 0 || 8L + block0Len >= raf.length()) {
+
+            List<byte[]> keptBlocks = new ArrayList<>();
+            long pos = 4L;
+            boolean sawLast = false;
+            int guard = 0;
+            while (pos + 4L <= fileLen && guard++ < 128) {
+                raf.seek(pos);
+                byte[] bh = new byte[4];
+                raf.readFully(bh);
+                boolean isLast = (bh[0] & 0x80) != 0;
+                int bType = bh[0] & 0x7F;
+                int bLen = ((bh[1] & 0xFF) << 16) | ((bh[2] & 0xFF) << 8) | (bh[3] & 0xFF);
+                pos += 4L;
+                if (bLen < 0 || pos + bLen > fileLen || bLen > 16 * 1024 * 1024) {
+                    return sourceFlac;
+                }
+                if (bType == 0 || bType == 2 || bType == 3 || bType == 5) {
+                    byte[] full = new byte[4 + bLen];
+                    full[0] = (byte) bType;
+                    full[1] = bh[1];
+                    full[2] = bh[2];
+                    full[3] = bh[3];
+                    raf.readFully(full, 4, bLen);
+                    keptBlocks.add(full);
+                }
+                pos += bLen;
+                if (isLast) {
+                    sawLast = true;
+                    break;
+                }
+            }
+            if (!sawLast || keptBlocks.isEmpty() || (keptBlocks.get(0)[0] & 0x7F) != 0 || pos >= fileLen) {
                 return sourceFlac;
             }
-            byte[] streamInfo = new byte[block0Len];
-            raf.readFully(streamInfo);
+            long audioFramesOffset = pos;
 
-            byte[] vorbisPayload = null;
-            if (hasLyr) {
-                List<byte[]> comments = new ArrayList<>();
-                if (title != null && !title.trim().isEmpty()) {
-                    comments.add(("TITLE=" + title.trim()).getBytes(StandardCharsets.UTF_8));
-                }
-                if (artist != null && !artist.trim().isEmpty()) {
-                    comments.add(("ARTIST=" + artist.trim()).getBytes(StandardCharsets.UTF_8));
-                }
-                if (album != null && !album.trim().isEmpty()) {
-                    comments.add(("ALBUM=" + album.trim()).getBytes(StandardCharsets.UTF_8));
-                }
-                comments.add(("LYRICS=" + lyrics.trim()).getBytes(StandardCharsets.UTF_8));
-                byte[] vendor = "SonoraPlayer".getBytes(StandardCharsets.UTF_8);
-                int vcSize = 4 + vendor.length + 4;
-                for (byte[] c : comments) vcSize += 4 + c.length;
-                if (vcSize <= 1024 * 1024) {
-                    ByteBuffer vc = ByteBuffer.allocate(vcSize).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-                    vc.putInt(vendor.length);
-                    vc.put(vendor);
-                    vc.putInt(comments.size());
-                    for (byte[] c : comments) {
-                        vc.putInt(c.length);
-                        vc.put(c);
-                    }
-                    vorbisPayload = vc.array();
+            List<byte[]> outBlocks = new ArrayList<>(keptBlocks);
+
+            if (hasText) {
+                byte[] vcPayload = buildVorbisCommentBody(title, artist, album, lyrics, null);
+                if (vcPayload != null && vcPayload.length > 0 && vcPayload.length < 16 * 1024 * 1024) {
+                    byte[] vcBlock = new byte[4 + vcPayload.length];
+                    int vcLen = vcPayload.length;
+                    vcBlock[0] = 4;
+                    vcBlock[1] = (byte) ((vcLen >>> 16) & 0xFF);
+                    vcBlock[2] = (byte) ((vcLen >>> 8) & 0xFF);
+                    vcBlock[3] = (byte) (vcLen & 0xFF);
+                    System.arraycopy(vcPayload, 0, vcBlock, 4, vcLen);
+                    outBlocks.add(vcBlock);
                 }
             }
 
-            byte[] picPayload = null;
             if (hasArt) {
-                byte[] mimeBytes = "image/jpeg".getBytes(StandardCharsets.US_ASCII);
-                ByteBuffer pic = ByteBuffer.allocate(32 + mimeBytes.length + art.jpegBytes.length);
-                pic.putInt(3); // Front cover
-                pic.putInt(mimeBytes.length);
-                pic.put(mimeBytes);
-                pic.putInt(0); // empty description
-                pic.putInt(art.width);
-                pic.putInt(art.height);
-                pic.putInt(24); // color depth
-                pic.putInt(0);
-                pic.putInt(art.jpegBytes.length);
-                pic.put(art.jpegBytes);
-                picPayload = pic.array();
+                byte[] picPayload = buildFlacPicturePayloadBytes(art);
+                if (picPayload != null && picPayload.length > 0 && picPayload.length < 16 * 1024 * 1024) {
+                    byte[] picBlock = new byte[4 + picPayload.length];
+                    int picLen = picPayload.length;
+                    picBlock[0] = 6;
+                    picBlock[1] = (byte) ((picLen >>> 16) & 0xFF);
+                    picBlock[2] = (byte) ((picLen >>> 8) & 0xFF);
+                    picBlock[3] = (byte) (picLen & 0xFF);
+                    System.arraycopy(picPayload, 0, picBlock, 4, picLen);
+                    outBlocks.add(picBlock);
+                }
             }
-
-            if (vorbisPayload == null && picPayload == null) return sourceFlac;
 
             File outFlac = new File(sourceFlac.getParentFile(), sourceFlac.getName() + ".tagged");
             try (FileOutputStream fos = new FileOutputStream(outFlac)) {
                 fos.write(magic);
-                // STREAMINFO with isLast cleared
-                fos.write(new byte[]{0x00, block0Hdr[1], block0Hdr[2], block0Hdr[3]});
-                fos.write(streamInfo);
-
-                if (vorbisPayload != null) {
-                    int vcFlag = (picPayload == null) ? origIsLast : 0x00;
-                    int vcLen = vorbisPayload.length;
-                    fos.write(new byte[]{
-                            (byte) (vcFlag | 4),
-                            (byte) ((vcLen >>> 16) & 0xFF),
-                            (byte) ((vcLen >>> 8) & 0xFF),
-                            (byte) (vcLen & 0xFF)
-                    });
-                    fos.write(vorbisPayload);
+                for (int i = 0; i < outBlocks.size(); i++) {
+                    byte[] blk = outBlocks.get(i);
+                    if (i == outBlocks.size() - 1) {
+                        blk[0] = (byte) ((blk[0] & 0x7F) | 0x80);
+                    } else {
+                        blk[0] = (byte) (blk[0] & 0x7F);
+                    }
+                    fos.write(blk);
                 }
-
-                if (picPayload != null) {
-                    int picLen = picPayload.length;
-                    fos.write(new byte[]{
-                            (byte) (origIsLast | 6),
-                            (byte) ((picLen >>> 16) & 0xFF),
-                            (byte) ((picLen >>> 8) & 0xFF),
-                            (byte) (picLen & 0xFF)
-                    });
-                    fos.write(picPayload);
-                }
-
-                byte[] buf = new byte[16384];
-                int n;
-                while ((n = raf.read(buf)) != -1) {
-                    fos.write(buf, 0, n);
-                }
+                copyRafRange(raf, audioFramesOffset, fileLen - audioFramesOffset, fos);
                 fos.flush();
             }
             return outFlac;
+        }
+    }
+
+    private static byte[] buildFlacPicturePayloadBytes(SavedArtwork art) {
+        if (art == null || art.jpegBytes == null || art.jpegBytes.length < 32) return null;
+        byte[] mimeBytes = "image/jpeg".getBytes(StandardCharsets.US_ASCII);
+        ByteBuffer pic = ByteBuffer.allocate(32 + mimeBytes.length + art.jpegBytes.length);
+        pic.putInt(3);
+        pic.putInt(mimeBytes.length);
+        pic.put(mimeBytes);
+        pic.putInt(0);
+        pic.putInt(Math.max(1, art.width));
+        pic.putInt(Math.max(1, art.height));
+        pic.putInt(24);
+        pic.putInt(0);
+        pic.putInt(art.jpegBytes.length);
+        pic.put(art.jpegBytes);
+        return pic.array();
+    }
+
+    private static byte[] buildVorbisCommentBody(
+            String title,
+            String artist,
+            String album,
+            String lyrics,
+            SavedArtwork embedPictureAsB64
+    ) {
+        List<byte[]> comments = new ArrayList<>();
+        if (title != null && !title.trim().isEmpty()) {
+            comments.add(("TITLE=" + title.trim()).getBytes(StandardCharsets.UTF_8));
+        }
+        if (artist != null && !artist.trim().isEmpty()) {
+            comments.add(("ARTIST=" + artist.trim()).getBytes(StandardCharsets.UTF_8));
+        }
+        if (album != null && !album.trim().isEmpty()) {
+            comments.add(("ALBUM=" + album.trim()).getBytes(StandardCharsets.UTF_8));
+        }
+        if (lyrics != null && !lyrics.trim().isEmpty()) {
+            comments.add(("LYRICS=" + lyrics.trim()).getBytes(StandardCharsets.UTF_8));
+        }
+        if (embedPictureAsB64 != null && embedPictureAsB64.jpegBytes != null && embedPictureAsB64.jpegBytes.length >= 32) {
+            byte[] picRaw = buildFlacPicturePayloadBytes(embedPictureAsB64);
+            if (picRaw != null) {
+                String b64 = Base64.encodeToString(picRaw, Base64.NO_WRAP);
+                comments.add(("METADATA_BLOCK_PICTURE=" + b64).getBytes(StandardCharsets.US_ASCII));
+            }
+        }
+        byte[] vendor = "SonoraPlayer".getBytes(StandardCharsets.UTF_8);
+        int vcSize = 4 + vendor.length + 4;
+        for (byte[] c : comments) vcSize += 4 + c.length;
+        if (vcSize > 12 * 1024 * 1024) return null;
+        ByteBuffer vc = ByteBuffer.allocate(vcSize).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        vc.putInt(vendor.length);
+        vc.put(vendor);
+        vc.putInt(comments.size());
+        for (byte[] c : comments) {
+            vc.putInt(c.length);
+            vc.put(c);
+        }
+        return vc.array();
+    }
+
+    private static final int[] OGG_CRC_TABLE = new int[256];
+    static {
+        for (int i = 0; i < 256; i++) {
+            int r = i << 24;
+            for (int j = 0; j < 8; j++) {
+                if ((r & 0x80000000) != 0) {
+                    r = (r << 1) ^ 0x04C11DB7;
+                } else {
+                    r <<= 1;
+                }
+            }
+            OGG_CRC_TABLE[i] = r;
+        }
+    }
+
+    private static void applyOggPageCrcInPlace(byte[] pageHdrAndSegs, byte[] body, int bodyOff, int bodyLen) {
+        pageHdrAndSegs[22] = 0;
+        pageHdrAndSegs[23] = 0;
+        pageHdrAndSegs[24] = 0;
+        pageHdrAndSegs[25] = 0;
+        int crc = 0;
+        for (byte b : pageHdrAndSegs) {
+            crc = (crc << 8) ^ OGG_CRC_TABLE[((crc >>> 24) ^ (b & 0xFF)) & 0xFF];
+        }
+        for (int i = 0; i < bodyLen; i++) {
+            crc = (crc << 8) ^ OGG_CRC_TABLE[((crc >>> 24) ^ (body[bodyOff + i] & 0xFF)) & 0xFF];
+        }
+        pageHdrAndSegs[22] = (byte) (crc & 0xFF);
+        pageHdrAndSegs[23] = (byte) ((crc >>> 8) & 0xFF);
+        pageHdrAndSegs[24] = (byte) ((crc >>> 16) & 0xFF);
+        pageHdrAndSegs[25] = (byte) ((crc >>> 24) & 0xFF);
+    }
+
+    private File embedOggOrOpusTagsAndCover(
+            File sourceOgg,
+            String title,
+            String artist,
+            String album,
+            SavedArtwork art,
+            String lyrics
+    ) throws IOException {
+        try (RandomAccessFile raf = new RandomAccessFile(sourceOgg, "r")) {
+            long fileLen = raf.length();
+            if (fileLen < 64L) return sourceOgg;
+
+            byte[] p0Hdr = new byte[27];
+            raf.readFully(p0Hdr);
+            if (p0Hdr[0] != 'O' || p0Hdr[1] != 'g' || p0Hdr[2] != 'g' || p0Hdr[3] != 'S') {
+                return sourceOgg;
+            }
+            int p0Segs = p0Hdr[26] & 0xFF;
+            if (27L + p0Segs >= fileLen) return sourceOgg;
+            byte[] p0SegTable = new byte[p0Segs];
+            raf.readFully(p0SegTable);
+            int p0BodyLen = 0;
+            for (int i = 0; i < p0Segs; i++) p0BodyLen += (p0SegTable[i] & 0xFF);
+            if (27L + p0Segs + p0BodyLen >= fileLen || p0BodyLen < 7) return sourceOgg;
+            byte[] p0Body = new byte[p0BodyLen];
+            raf.readFully(p0Body);
+
+            boolean isOpus = p0BodyLen >= 8 && p0Body[0] == 'O' && p0Body[1] == 'p' && p0Body[2] == 'u'
+                    && p0Body[3] == 's' && p0Body[4] == 'H' && p0Body[5] == 'e' && p0Body[6] == 'a' && p0Body[7] == 'd';
+            boolean isVorbis = !isOpus && p0BodyLen >= 7 && p0Body[0] == 0x01 && p0Body[1] == 'v'
+                    && p0Body[2] == 'o' && p0Body[3] == 'r' && p0Body[4] == 'b' && p0Body[5] == 'i' && p0Body[6] == 's';
+            if (!isOpus && !isVorbis) return sourceOgg;
+
+            int serialLe = ByteBuffer.wrap(p0Hdr, 14, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();
+
+            long pos = 27L + p0Segs + p0BodyLen;
+            byte[] trailingSegTable = null;
+            byte[] trailingBody = null;
+            long trailingGranule = 0L;
+            byte trailingHdrFlags = 0;
+
+            boolean commentPacketEnded = false;
+            int guardPages = 0;
+            while (pos + 27L <= fileLen && guardPages++ < 256) {
+                raf.seek(pos);
+                byte[] ph = new byte[27];
+                raf.readFully(ph);
+                if (ph[0] != 'O' || ph[1] != 'g' || ph[2] != 'g' || ph[3] != 'S') {
+                    return sourceOgg;
+                }
+                int nSeg = ph[26] & 0xFF;
+                if (pos + 27L + nSeg > fileLen) return sourceOgg;
+                byte[] st = new byte[nSeg];
+                raf.readFully(st);
+                int bLen = 0;
+                int splitSegIdx = -1;
+                int beforeSplitBytes = 0;
+                for (int i = 0; i < nSeg; i++) {
+                    int s = st[i] & 0xFF;
+                    bLen += s;
+                    if (splitSegIdx < 0) {
+                        beforeSplitBytes += s;
+                        if (s < 255) splitSegIdx = i;
+                    }
+                }
+                if (pos + 27L + nSeg + bLen > fileLen) return sourceOgg;
+                pos += 27L + nSeg + bLen;
+
+                if (splitSegIdx >= 0) {
+                    if (splitSegIdx + 1 < nSeg) {
+                        int remSegs = nSeg - (splitSegIdx + 1);
+                        int remBytes = bLen - beforeSplitBytes;
+                        trailingSegTable = new byte[remSegs];
+                        System.arraycopy(st, splitSegIdx + 1, trailingSegTable, 0, remSegs);
+                        trailingBody = new byte[remBytes];
+                        raf.seek(pos - remBytes);
+                        raf.readFully(trailingBody);
+                        trailingGranule = ByteBuffer.wrap(ph, 6, 8).order(java.nio.ByteOrder.LITTLE_ENDIAN).getLong();
+                        trailingHdrFlags = (byte) (ph[5] & ~0x01);
+                    }
+                    commentPacketEnded = true;
+                    break;
+                }
+            }
+            if (!commentPacketEnded) return sourceOgg;
+            long restPagesOffset = pos;
+
+            byte[] vcBody = buildVorbisCommentBody(title, artist, album, lyrics, art);
+            if (vcBody == null) return sourceOgg;
+
+            ByteArrayOutputStream commentPktBos = new ByteArrayOutputStream(vcBody.length + 16);
+            if (isOpus) {
+                commentPktBos.write("OpusTags".getBytes(StandardCharsets.US_ASCII));
+                commentPktBos.write(vcBody);
+            } else {
+                commentPktBos.write(new byte[]{0x03, 'v', 'o', 'r', 'b', 'i', 's'});
+                commentPktBos.write(vcBody);
+                commentPktBos.write(0x01);
+            }
+            byte[] commentPkt = commentPktBos.toByteArray();
+
+            int full255 = commentPkt.length / 255;
+            int lastRem = commentPkt.length % 255;
+            int totalCommentSegs = full255 + 1;
+
+            File outOgg = new File(sourceOgg.getParentFile(), sourceOgg.getName() + ".tagged");
+            try (FileOutputStream fos = new FileOutputStream(outOgg)) {
+                fos.write(p0Hdr);
+                fos.write(p0SegTable);
+                fos.write(p0Body);
+
+                int nextSeq = 1;
+                int segIdx = 0;
+                int pktCursor = 0;
+                while (segIdx < totalCommentSegs) {
+                    int pageSegCount = Math.min(255, totalCommentSegs - segIdx);
+                    byte[] segs = new byte[pageSegCount];
+                    int pageBodyLen = 0;
+                    for (int i = 0; i < pageSegCount; i++) {
+                        int globalIdx = segIdx + i;
+                        int val = (globalIdx < full255) ? 255 : lastRem;
+                        segs[i] = (byte) val;
+                        pageBodyLen += val;
+                    }
+                    byte[] hdrAndSegs = new byte[27 + pageSegCount];
+                    hdrAndSegs[0] = 'O';
+                    hdrAndSegs[1] = 'g';
+                    hdrAndSegs[2] = 'g';
+                    hdrAndSegs[3] = 'S';
+                    hdrAndSegs[4] = 0;
+                    hdrAndSegs[5] = (byte) (segIdx == 0 ? 0x00 : 0x01);
+                    ByteBuffer le = ByteBuffer.wrap(hdrAndSegs).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                    le.putLong(6, 0L);
+                    le.putInt(14, serialLe);
+                    le.putInt(18, nextSeq++);
+                    hdrAndSegs[26] = (byte) pageSegCount;
+                    System.arraycopy(segs, 0, hdrAndSegs, 27, pageSegCount);
+                    applyOggPageCrcInPlace(hdrAndSegs, commentPkt, pktCursor, pageBodyLen);
+                    fos.write(hdrAndSegs);
+                    fos.write(commentPkt, pktCursor, pageBodyLen);
+                    pktCursor += pageBodyLen;
+                    segIdx += pageSegCount;
+                }
+
+                if (trailingSegTable != null && trailingBody != null) {
+                    byte[] hdrAndSegs = new byte[27 + trailingSegTable.length];
+                    hdrAndSegs[0] = 'O';
+                    hdrAndSegs[1] = 'g';
+                    hdrAndSegs[2] = 'g';
+                    hdrAndSegs[3] = 'S';
+                    hdrAndSegs[4] = 0;
+                    hdrAndSegs[5] = trailingHdrFlags;
+                    ByteBuffer le = ByteBuffer.wrap(hdrAndSegs).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                    le.putLong(6, trailingGranule);
+                    le.putInt(14, serialLe);
+                    le.putInt(18, nextSeq++);
+                    hdrAndSegs[26] = (byte) trailingSegTable.length;
+                    System.arraycopy(trailingSegTable, 0, hdrAndSegs, 27, trailingSegTable.length);
+                    applyOggPageCrcInPlace(hdrAndSegs, trailingBody, 0, trailingBody.length);
+                    fos.write(hdrAndSegs);
+                    fos.write(trailingBody);
+                }
+
+                long cur = restPagesOffset;
+                byte[] pageHdrBuf = new byte[27];
+                while (cur + 27L <= fileLen) {
+                    raf.seek(cur);
+                    raf.readFully(pageHdrBuf);
+                    if (pageHdrBuf[0] != 'O' || pageHdrBuf[1] != 'g' || pageHdrBuf[2] != 'g' || pageHdrBuf[3] != 'S') {
+                        copyRafRange(raf, cur, fileLen - cur, fos);
+                        break;
+                    }
+                    int nSeg = pageHdrBuf[26] & 0xFF;
+                    if (cur + 27L + nSeg > fileLen) {
+                        copyRafRange(raf, cur, fileLen - cur, fos);
+                        break;
+                    }
+                    byte[] hdrAndSegs = new byte[27 + nSeg];
+                    System.arraycopy(pageHdrBuf, 0, hdrAndSegs, 0, 27);
+                    raf.readFully(hdrAndSegs, 27, nSeg);
+                    int bLen = 0;
+                    for (int i = 0; i < nSeg; i++) bLen += (hdrAndSegs[27 + i] & 0xFF);
+                    if (cur + 27L + nSeg + bLen > fileLen) {
+                        copyRafRange(raf, cur, fileLen - cur, fos);
+                        break;
+                    }
+                    byte[] body = new byte[bLen];
+                    raf.readFully(body);
+                    int origSeq = ByteBuffer.wrap(hdrAndSegs, 18, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();
+                    int targetSeq = nextSeq++;
+                    if (origSeq != targetSeq) {
+                        ByteBuffer.wrap(hdrAndSegs, 18, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(targetSeq);
+                        applyOggPageCrcInPlace(hdrAndSegs, body, 0, bLen);
+                    }
+                    fos.write(hdrAndSegs);
+                    fos.write(body);
+                    cur += 27L + nSeg + bLen;
+                }
+                fos.flush();
+            }
+            return outOgg;
+        }
+    }
+
+    private File embedWavId3TagsAndCover(
+            File sourceWav,
+            String title,
+            String artist,
+            String album,
+            SavedArtwork art,
+            String lyrics
+    ) throws IOException {
+        long fileLen = sourceWav.length();
+        if (fileLen < 44L) return sourceWav;
+
+        ByteArrayOutputStream frames = new ByteArrayOutputStream(
+                (art != null && art.jpegBytes != null ? art.jpegBytes.length : 0) + 2048
+        );
+        writeId3v23TextFrame(frames, "TIT2", title);
+        writeId3v23TextFrame(frames, "TPE1", artist);
+        writeId3v23TextFrame(frames, "TALB", album);
+        if (lyrics != null && !lyrics.trim().isEmpty()) {
+            byte[] lyrUtf16 = lyrics.trim().getBytes(StandardCharsets.UTF_16LE);
+            ByteArrayOutputStream uslt = new ByteArrayOutputStream(10 + lyrUtf16.length);
+            uslt.write(0x01);
+            uslt.write(new byte[]{'x', 'x', 'x'});
+            uslt.write(new byte[]{(byte) 0xFF, (byte) 0xFE, 0x00, 0x00});
+            uslt.write(new byte[]{(byte) 0xFF, (byte) 0xFE});
+            uslt.write(lyrUtf16);
+            writeId3v23RawFrame(frames, "USLT", uslt.toByteArray());
+        }
+        if (art != null && art.jpegBytes != null && art.jpegBytes.length > 0) {
+            ByteArrayOutputStream apic = new ByteArrayOutputStream(art.jpegBytes.length + 32);
+            apic.write(0x00);
+            apic.write("image/jpeg".getBytes(StandardCharsets.US_ASCII));
+            apic.write(0x00);
+            apic.write(0x03);
+            apic.write(0x00);
+            apic.write(art.jpegBytes);
+            writeId3v23RawFrame(frames, "APIC", apic.toByteArray());
+        }
+        byte[] framesBytes = frames.toByteArray();
+
+        File outWav = new File(sourceWav.getParentFile(), sourceWav.getName() + ".tagged");
+        try (RandomAccessFile raf = new RandomAccessFile(sourceWav, "r");
+             RandomAccessFile out = new RandomAccessFile(outWav, "rw")) {
+            byte[] riffHdr = new byte[12];
+            raf.readFully(riffHdr);
+            if (riffHdr[0] != 'R' || riffHdr[1] != 'I' || riffHdr[2] != 'F' || riffHdr[3] != 'F'
+                    || riffHdr[8] != 'W' || riffHdr[9] != 'A' || riffHdr[10] != 'V' || riffHdr[11] != 'E') {
+                return sourceWav;
+            }
+            out.write(riffHdr);
+
+            long pos = 12L;
+            byte[] chdr = new byte[8];
+            byte[] copyBuf = new byte[16384];
+            while (pos + 8L <= fileLen) {
+                raf.seek(pos);
+                raf.readFully(chdr);
+                String cid = new String(chdr, 0, 4, StandardCharsets.ISO_8859_1);
+                long cSize = (chdr[4] & 0xFFL)
+                        | ((chdr[5] & 0xFFL) << 8)
+                        | ((chdr[6] & 0xFFL) << 16)
+                        | ((chdr[7] & 0xFFL) << 24);
+                long padded = cSize + ((cSize & 1L) != 0 ? 1L : 0L);
+                if (cSize < 0 || pos + 8L + padded > fileLen) break;
+                if (!"id3 ".equalsIgnoreCase(cid) && !"ID32".equalsIgnoreCase(cid)) {
+                    out.write(chdr);
+                    raf.seek(pos + 8L);
+                    long rem = padded;
+                    while (rem > 0L) {
+                        int n = raf.read(copyBuf, 0, (int) Math.min(copyBuf.length, rem));
+                        if (n <= 0) break;
+                        out.write(copyBuf, 0, n);
+                        rem -= n;
+                    }
+                }
+                pos += 8L + padded;
+            }
+
+            if (framesBytes.length > 0) {
+                int sz = framesBytes.length;
+                byte[] id3Tag = new byte[10 + sz];
+                id3Tag[0] = 'I';
+                id3Tag[1] = 'D';
+                id3Tag[2] = '3';
+                id3Tag[3] = 0x03;
+                id3Tag[4] = 0x00;
+                id3Tag[5] = 0x00;
+                id3Tag[6] = (byte) ((sz >> 21) & 0x7F);
+                id3Tag[7] = (byte) ((sz >> 14) & 0x7F);
+                id3Tag[8] = (byte) ((sz >> 7) & 0x7F);
+                id3Tag[9] = (byte) (sz & 0x7F);
+                System.arraycopy(framesBytes, 0, id3Tag, 10, sz);
+
+                byte[] id3ChunkHdr = new byte[8];
+                id3ChunkHdr[0] = 'i';
+                id3ChunkHdr[1] = 'd';
+                id3ChunkHdr[2] = '3';
+                id3ChunkHdr[3] = ' ';
+                ByteBuffer.wrap(id3ChunkHdr, 4, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(id3Tag.length);
+                out.write(id3ChunkHdr);
+                out.write(id3Tag);
+                if ((id3Tag.length & 1) != 0) {
+                    out.write(0);
+                }
+            }
+
+            long totalLen = out.length();
+            byte[] riffSizeLe = new byte[4];
+            ByteBuffer.wrap(riffSizeLe).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt((int) (totalLen - 8L));
+            out.seek(4L);
+            out.write(riffSizeLe);
+        }
+        return outWav;
+    }
+
+    public SavedArtwork prepareCoverArtworkInRam(String coverSpec) {
+        if (coverSpec == null || coverSpec.isEmpty()) return null;
+        if (coverSpec.startsWith("data:image/")) {
+            return saveAndDecodeBase64CoverArtwork(coverSpec);
+        }
+        if (coverSpec.contains("/custom_art/")) {
+            try {
+                int idx = coverSpec.lastIndexOf("/custom_art/");
+                String filePart = coverSpec.substring(idx + "/custom_art/".length());
+                int qIdx = filePart.indexOf('?');
+                if (qIdx >= 0) filePart = filePart.substring(0, qIdx);
+                filePart = new File(filePart).getName();
+                File f = new File(new File(appContext.getFilesDir(), "covers"), filePart);
+                if (f.exists() && f.isFile() && f.length() > 32 && f.length() <= 12 * 1024 * 1024) {
+                    byte[] raw = new byte[(int) f.length()];
+                    try (FileInputStream fis = new FileInputStream(f)) {
+                        int off = 0;
+                        while (off < raw.length) {
+                            int n = fis.read(raw, off, raw.length - off);
+                            if (n <= 0) break;
+                            off += n;
+                        }
+                    }
+                    Bitmap bmp = BitmapFactory.decodeByteArray(raw, 0, raw.length);
+                    if (bmp != null && bmp.getWidth() > 0 && bmp.getHeight() > 0) {
+                        int w = bmp.getWidth();
+                        int h = bmp.getHeight();
+                        bmp.recycle();
+                        return new SavedArtwork(null, raw, w, h);
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
+    public static SavedArtwork wrapExistingJpegBytesAsArtwork(byte[] imgBytes) {
+        if (imgBytes == null || imgBytes.length < 32) return null;
+        try {
+            Bitmap decoded = BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.length);
+            if (decoded == null || decoded.getWidth() <= 0 || decoded.getHeight() <= 0) return null;
+            int w = decoded.getWidth();
+            int h = decoded.getHeight();
+            boolean alreadyJpeg = (imgBytes[0] & 0xFF) == 0xFF && (imgBytes[1] & 0xFF) == 0xD8;
+            if (alreadyJpeg && w <= 1000 && h <= 1000) {
+                decoded.recycle();
+                return new SavedArtwork(null, imgBytes, w, h);
+            }
+            Bitmap work = decoded;
+            if (w > 800 || h > 800) {
+                int maxSide = 800;
+                int nw = w >= h ? maxSide : Math.max(1, (int) Math.round((double) w * maxSide / h));
+                int nh = h >= w ? maxSide : Math.max(1, (int) Math.round((double) h * maxSide / w));
+                work = Bitmap.createScaledBitmap(decoded, nw, nh, true);
+            }
+            ByteArrayOutputStream bos = new ByteArrayOutputStream(96 * 1024);
+            work.compress(Bitmap.CompressFormat.JPEG, 90, bos);
+            int fw = work.getWidth();
+            int fh = work.getHeight();
+            if (work != decoded) work.recycle();
+            decoded.recycle();
+            byte[] jpg = bos.toByteArray();
+            return jpg.length >= 32 ? new SavedArtwork(null, jpg, fw, fh) : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    public File rewriteExistingAudioFileTagsAndCover(
+            File sourceTemp,
+            String fileNameHint,
+            String title,
+            String artist,
+            String album,
+            SavedArtwork effectiveArt,
+            String existingLyrics
+    ) throws IOException {
+        if (sourceTemp == null || !sourceTemp.exists() || sourceTemp.length() < 32L) {
+            return null;
+        }
+        byte[] magic = new byte[16];
+        int readN;
+        try (FileInputStream fis = new FileInputStream(sourceTemp)) {
+            readN = fis.read(magic);
+        }
+        if (readN < 12) return null;
+
+        String lowerHint = fileNameHint != null ? fileNameHint.toLowerCase(Locale.US) : "";
+
+        if (magic[0] == 'f' && magic[1] == 'L' && magic[2] == 'a' && magic[3] == 'C') {
+            File out = embedFlacPictureBlock(sourceTemp, title, artist, album, effectiveArt, existingLyrics);
+            return (out != null && out != sourceTemp && out.exists() && out.length() > 42L) ? out : null;
+        }
+
+        if (magic[0] == 'O' && magic[1] == 'g' && magic[2] == 'g' && magic[3] == 'S') {
+            File out = embedOggOrOpusTagsAndCover(sourceTemp, title, artist, album, effectiveArt, existingLyrics);
+            return (out != null && out != sourceTemp && out.exists() && out.length() > 64L) ? out : null;
+        }
+
+        if (magic[0] == 'R' && magic[1] == 'I' && magic[2] == 'F' && magic[3] == 'F'
+                && magic[8] == 'W' && magic[9] == 'A' && magic[10] == 'V' && magic[11] == 'E') {
+            File out = embedWavId3TagsAndCover(sourceTemp, title, artist, album, effectiveArt, existingLyrics);
+            return (out != null && out != sourceTemp && out.exists() && out.length() > 44L) ? out : null;
+        }
+
+        String box4 = new String(magic, 4, 4, StandardCharsets.ISO_8859_1);
+        if ("ftyp".equals(box4) || "moov".equals(box4) || "styp".equals(box4)
+                || "free".equals(box4) || "skip".equals(box4) || "mdat".equals(box4)) {
+            File workM4a = sourceTemp;
+            File remuxed = null;
+            try {
+                if (isFragmentedMp4File(sourceTemp)) {
+                    File r = remuxFragmentedMp4ToStandardM4a(sourceTemp);
+                    if (r != null && r != sourceTemp && r.exists() && r.length() > 512L) {
+                        remuxed = r;
+                        workM4a = r;
+                    }
+                }
+                File out = embedM4aTagsAndCover(workM4a, title, artist, album, effectiveArt, existingLyrics);
+                if (out != null && out != workM4a && out.exists() && out.length() > 64L) {
+                    return out;
+                }
+            } finally {
+                if (remuxed != null && remuxed.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    remuxed.delete();
+                }
+            }
+        }
+
+        boolean isId3 = magic[0] == 'I' && magic[1] == 'D' && magic[2] == '3';
+        boolean isMpegSync = (magic[0] & 0xFF) == 0xFF && (magic[1] & 0xE0) == 0xE0;
+        if (isId3 || isMpegSync || lowerHint.endsWith(".mp3")) {
+            File out = embedId3v23TagsAndCover(sourceTemp, title, artist, album, effectiveArt, existingLyrics);
+            return (out != null && out != sourceTemp && out.exists() && out.length() > 64L) ? out : null;
+        }
+
+        return null;
+    }
+
+    public static void overwriteContentUriFromFile(Context context, Uri targetUri, File taggedFile) throws Exception {
+        ContentResolver resolver = context.getContentResolver();
+        ParcelFileDescriptor pfd = null;
+        try {
+            try {
+                pfd = resolver.openFileDescriptor(targetUri, "rwt");
+            } catch (SecurityException se) {
+                throw se;
+            } catch (Throwable ignored) {
+                pfd = null;
+            }
+            if (pfd == null) {
+                pfd = resolver.openFileDescriptor(targetUri, "rw");
+            }
+            if (pfd != null) {
+                try (FileOutputStream fos = new FileOutputStream(pfd.getFileDescriptor());
+                     FileInputStream fis = new FileInputStream(taggedFile)) {
+                    FileChannel outCh = fos.getChannel();
+                    outCh.position(0L);
+                    byte[] buf = new byte[32768];
+                    long written = 0L;
+                    int n;
+                    while ((n = fis.read(buf)) != -1) {
+                        fos.write(buf, 0, n);
+                        written += n;
+                    }
+                    outCh.truncate(written);
+                    fos.flush();
+                    try { pfd.getFileDescriptor().sync(); } catch (Throwable ignored) {}
+                    return;
+                }
+            }
+        } finally {
+            if (pfd != null) {
+                try { pfd.close(); } catch (Throwable ignored) {}
+            }
+        }
+
+        try (OutputStream os = resolver.openOutputStream(targetUri, "wt");
+             FileInputStream fis = new FileInputStream(taggedFile)) {
+            if (os == null) throw new IOException("Cannot open OutputStream for " + targetUri);
+            byte[] buf = new byte[32768];
+            int n;
+            while ((n = fis.read(buf)) != -1) {
+                os.write(buf, 0, n);
+            }
+            os.flush();
+        }
+    }
+
+    private boolean trySilentEmbedCoverIntoTrackUri(
+            String uriStr,
+            long albumId,
+            String fileName,
+            String title,
+            String artist,
+            String album,
+            SavedArtwork art
+    ) {
+        if (uriStr == null || uriStr.isEmpty() || art == null || art.jpegBytes == null || art.jpegBytes.length < 32) {
+            return false;
+        }
+        File srcTmp = null;
+        File outTmp = null;
+        try {
+            Uri uri = Uri.parse(uriStr);
+            srcTmp = File.createTempFile("sonora_rc_src_", ".bin", appContext.getCacheDir());
+            try (InputStream is = appContext.getContentResolver().openInputStream(uri);
+                 FileOutputStream fos = new FileOutputStream(srcTmp)) {
+                if (is == null) return false;
+                byte[] buf = new byte[32768];
+                int n;
+                while ((n = is.read(buf)) != -1) fos.write(buf, 0, n);
+            }
+            String embLyrics = MediaScanner.extractEmbeddedLyrics(appContext, uriStr);
+            outTmp = rewriteExistingAudioFileTagsAndCover(srcTmp, fileName, title, artist, album, art, embLyrics);
+            if (outTmp == null || !outTmp.exists() || outTmp.length() < 64L) return false;
+            overwriteContentUriFromFile(appContext, uri, outTmp);
+            MediaScanner.invalidateCoverArtCache(uriStr, albumId);
+            MediaScanner.putCoverArtCache(uriStr, albumId, art.jpegBytes);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (srcTmp != null && srcTmp.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                srcTmp.delete();
+            }
+            if (outTmp != null && outTmp.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                outTmp.delete();
+            }
         }
     }
 
@@ -7785,15 +8433,23 @@ public class OnlineAudioManager {
                     if (bestRemoteArt != null && !bestRemoteArt.isEmpty()) {
                         SavedArtwork downloaded = saveAndDecodeRemoteArtwork(bestRemoteArt, null);
                         if (downloaded != null && downloaded.jpegBytes != null && downloaded.jpegBytes.length >= 32) {
-                            String detName = "dl_cov_r_" + Math.abs((id + "|" + uri).hashCode()) + ".jpg";
-                            String savedCustomUrl = writeFallbackCoverFileNamed(downloaded.jpegBytes, detName);
-                            if (savedCustomUrl != null && !savedCustomUrl.isEmpty()) {
+                            String resolvedArtUrl = null;
+                            if (trySilentEmbedCoverIntoTrackUri(uri, albumId, fileName, title, artist, album, downloaded)) {
+                                resolvedArtUrl = MediaScanner.buildArtUrl(uri, albumId) + "&cv=" + (System.currentTimeMillis() % 1000000);
+                            } else {
+                                String detName = "dl_cov_r_" + Math.abs((id + "|" + uri).hashCode()) + ".jpg";
+                                String savedCustomUrl = writeFallbackCoverFileNamed(downloaded.jpegBytes, detName);
+                                if (savedCustomUrl != null && !savedCustomUrl.isEmpty()) {
+                                    resolvedArtUrl = savedCustomUrl + "?t=" + (System.currentTimeMillis() % 100000);
+                                }
+                            }
+                            if (resolvedArtUrl != null && !resolvedArtUrl.isEmpty()) {
                                 restored++;
                                 onlineRestored++;
                                 JSONObject ev = new JSONObject();
                                 ev.put("status", "restored");
                                 ev.put("id", id);
-                                ev.put("artUrl", savedCustomUrl + "?t=" + (System.currentTimeMillis() % 100000));
+                                ev.put("artUrl", resolvedArtUrl);
                                 ev.put("source", "online");
                                 ev.put("checked", checked);
                                 ev.put("total", total);

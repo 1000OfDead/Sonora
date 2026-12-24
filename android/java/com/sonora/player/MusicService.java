@@ -2101,6 +2101,34 @@ public class MusicService extends MediaBrowserService {
         }
     }
 
+    /**
+     * Temporarily releases MediaPlayer file handle if the track being rewritten on disk
+     * is the active track, returning {1, wasPlaying, positionMs} so it can seamlessly resume.
+     */
+    public synchronized long[] suspendActiveTrackForFileRewrite(String trackId, String uriStr) {
+        if (currentIndex < 0 || currentIndex >= queue.size()) return null;
+        TrackItem cur = queue.get(currentIndex);
+        if (cur == null) return null;
+        boolean matchId = trackId != null && !trackId.isEmpty() && trackId.equals(cur.id);
+        boolean matchUri = uriStr != null && !uriStr.isEmpty() && uriStr.equals(cur.uri);
+        if (!matchId && !matchUri) return null;
+        long wasPlaying = isPlaying() ? 1L : 0L;
+        long posMs = Math.max(0L, getPositionMs());
+        cancelTrackGap();
+        releaseMediaPlayer();
+        cleanupSeekableCacheFile();
+        return new long[]{1L, wasPlaying, posMs};
+    }
+
+    public synchronized void resumeActiveTrackAfterFileRewrite(boolean autoPlay, long posMs) {
+        if (currentIndex < 0 || currentIndex >= queue.size()) return;
+        pendingColdResumePosMs = Math.max(0L, posMs);
+        lastKnownPositionMs = pendingColdResumePosMs;
+        loadCurrentTrack(autoPlay);
+        persistWidgetQueueSnapshot();
+        updateSessionAndNotification();
+    }
+
     private void startOrUpdateForeground() {
         Notification notification = buildNotification();
         if (notification == null) return;
@@ -2321,6 +2349,7 @@ public class MusicService extends MediaBrowserService {
 
     public static Bitmap loadTrackArtStatic(Context context, TrackItem t) {
         if (context == null || t == null) return null;
+        if ("__none__".equals(t.artUrl)) return null;
         try {
             // 0. Custom cover file saved in app internal storage (/custom_art/<fileName>)
             if (t.artUrl != null && t.artUrl.contains("/custom_art/")) {

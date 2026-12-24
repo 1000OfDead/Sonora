@@ -378,22 +378,160 @@
     return dataUrl;
   }
 
+  const _embedMetadataCallbacks = new Map();
+  let _embedMetadataSeq = 1;
+  let _legacyCoverEmbedTimer = null;
+  let _legacyCoverEmbedRunning = false;
+
+  window.onAndroidEmbedMetadataResult = function (reqId, res) {
+    const cb = _embedMetadataCallbacks.get(String(reqId || ""));
+    if (cb) {
+      _embedMetadataCallbacks.delete(String(reqId || ""));
+      cb(res || { ok: false });
+    }
+  };
+
+  function embedMetadataAndCoversIntoFilesNative(payload) {
+    if (
+      !window.SonoraAndroid ||
+      typeof window.SonoraAndroid.embedTracksMetadataAndCover !== "function"
+    ) {
+      return Promise.resolve({ ok: false, unsupported: true });
+    }
+    return new Promise((resolve) => {
+      const reqId = `emb_${Date.now()}_${_embedMetadataSeq++}`;
+      const timer = setTimeout(() => {
+        if (_embedMetadataCallbacks.has(reqId)) {
+          _embedMetadataCallbacks.delete(reqId);
+          resolve({ ok: false, timeout: true });
+        }
+      }, 45000);
+      _embedMetadataCallbacks.set(reqId, (res) => {
+        clearTimeout(timer);
+        resolve(res || { ok: false });
+      });
+      try {
+        window.SonoraAndroid.embedTracksMetadataAndCover(reqId, JSON.stringify(payload || {}));
+      } catch (err) {
+        clearTimeout(timer);
+        _embedMetadataCallbacks.delete(reqId);
+        resolve({ ok: false, error: String(err || "bridge_error") });
+      }
+    });
+  }
+
+  function applyEmbeddedTrackResultsToState(items) {
+    if (!Array.isArray(items) || items.length === 0) return 0;
+    let count = 0;
+    for (const upd of items) {
+      if (!upd || !upd.id) continue;
+      const ut = (state.userTracks || []).find((u) => u && u.id === upd.id);
+      if (ut) {
+        if (upd.title) ut.title = upd.title;
+        if (upd.artist) ut.artist = upd.artist;
+        if (typeof upd.album === "string") ut.album = upd.album;
+        if (upd.artUrl) ut.artUrl = upd.artUrl;
+        if (typeof upd.sizeBytes === "number" && upd.sizeBytes > 0) {
+          ut.sizeBytes = upd.sizeBytes;
+        }
+      }
+
+      const curEdit = Object.assign({}, state.trackEdits[upd.id] || {});
+      if (upd.title) curEdit.title = upd.title;
+      if (upd.artist) curEdit.artist = upd.artist;
+      if (typeof upd.album === "string" && upd.album.length > 0) {
+        curEdit.album = upd.album;
+      }
+      if (upd.artUrl) {
+        curEdit.artUrl = upd.artUrl;
+      }
+      state.trackEdits[upd.id] = curEdit;
+
+      const merged = findTrackById(upd.id);
+      const qt = engine.queue.find((q) => q && q.id === upd.id);
+      if (qt && merged) {
+        qt.title = merged.title;
+        qt.artist = merged.artist;
+        qt.album = merged.album;
+        qt.artUrl = merged.artUrl;
+      }
+      count++;
+    }
+    if (count > 0) {
+      saveUserTracks();
+      saveTrackEdits();
+      pruneOrphanCustomCovers();
+    }
+    return count;
+  }
+
+  function scheduleLegacyTrackCoversEmbedMigration(delayMs) {
+    if (
+      !window.SonoraAndroid ||
+      typeof window.SonoraAndroid.embedTracksMetadataAndCover !== "function"
+    ) {
+      return;
+    }
+    if (_legacyCoverEmbedTimer) clearTimeout(_legacyCoverEmbedTimer);
+    _legacyCoverEmbedTimer = setTimeout(async () => {
+      _legacyCoverEmbedTimer = null;
+      if (_legacyCoverEmbedRunning) return;
+      const candidates = [];
+      for (const ut of state.userTracks || []) {
+        if (!ut || !ut.id || !ut.uri || ut.isBundled || state.deletedKeys.has(ut.id)) continue;
+        const ov = state.trackEdits[ut.id];
+        const candidateArt =
+          ov && typeof ov.artUrl === "string" && ov.artUrl
+            ? ov.artUrl
+            : typeof ut.artUrl === "string"
+            ? ut.artUrl
+            : "";
+        if (
+          candidateArt &&
+          (candidateArt.includes("/custom_art/") || candidateArt.startsWith("data:image/"))
+        ) {
+          const eff = findTrackById(ut.id) || ut;
+          candidates.push({
+            id: ut.id,
+            uri: ut.uri,
+            safUri: ut.safUri || "",
+            albumId: typeof ut.albumId === "number" ? ut.albumId : -1,
+            fileName: ut.fileName || "",
+            title: eff.title || "",
+            artist: eff.artist || "",
+            album: eff.album || "",
+            oldArtUrl: candidateArt,
+            coverAction: "set",
+            coverDataUrl: candidateArt
+          });
+          if (candidates.length >= 30) break;
+        }
+      }
+      if (candidates.length === 0) return;
+      _legacyCoverEmbedRunning = true;
+      try {
+        const res = await embedMetadataAndCoversIntoFilesNative({
+          silent: true,
+          coverAction: "set",
+          tracks: candidates
+        });
+        if (res && res.ok && Array.isArray(res.items) && res.items.length > 0) {
+          applyEmbeddedTrackResultsToState(res.items);
+          renderedTrackKey = "";
+          renderAll();
+        }
+      } catch (_) {
+      } finally {
+        _legacyCoverEmbedRunning = false;
+      }
+    }, Math.max(200, Number(delayMs) || 800));
+  }
+
   function migrateInlineCoversToFiles() {
     if (!window.SonoraAndroid || typeof window.SonoraAndroid.saveCustomCover !== "function") {
       return;
     }
-    let editsChanged = false;
-    for (const [tid, ov] of Object.entries(state.trackEdits || {})) {
-      if (ov && typeof ov.artUrl === "string" && ov.artUrl.startsWith("data:image/")) {
-        const url = persistCoverDataUrl(ov.artUrl);
-        if (url && !url.startsWith("data:image/")) {
-          ov.artUrl = url;
-          editsChanged = true;
-        }
-      }
-    }
-    if (editsChanged) saveTrackEdits();
-
+    // Only playlists store custom cover files in app storage; track covers are embedded inside audio files!
     let plChanged = false;
     for (const pl of state.playlists || []) {
       if (pl && typeof pl.artUrl === "string" && pl.artUrl.startsWith("data:image/")) {
@@ -405,6 +543,7 @@
       }
     }
     if (plChanged) savePlaylists();
+    scheduleLegacyTrackCoversEmbedMigration(1200);
   }
 
   function extractCustomCoverFileName(url) {
@@ -3334,6 +3473,7 @@
     document.getElementById("settings-btn-scan-device")?.classList.remove("loading");
     mergeImportedTracks(tracks, "Сканирование", !!silent);
     scheduleAutoCoverRecovery(450);
+    scheduleLegacyTrackCoversEmbedMigration(950);
   };
 
   window.onAndroidPermissionDenied = function (permanentlyDenied) {
@@ -3741,13 +3881,12 @@
       return;
     }
 
-    const finalUrl = persistCoverDataUrl(croppedDataUrl);
-    if (!finalUrl) {
-      showToast("Не удалось сохранить обложку");
-      return;
-    }
-
     if (ctx.mode === "playlist" && ctx.playlistId) {
+      const finalUrl = persistCoverDataUrl(croppedDataUrl);
+      if (!finalUrl) {
+        showToast("Не удалось сохранить обложку");
+        return;
+      }
       const pl = state.playlists.find((p) => p.id === ctx.playlistId);
       if (pl) {
         pl.artUrl = finalUrl;
@@ -3765,42 +3904,81 @@
       ctx.trackIds && ctx.trackIds.length > 0
         ? ctx.trackIds
         : state.contextTrackIds.slice();
-    for (const id of ids) {
-      const curEdit = Object.assign({}, state.trackEdits[id] || {});
-      curEdit.artUrl = finalUrl;
-      state.trackEdits[id] = curEdit;
 
-      const qt = engine.queue.find((q) => q.id === id);
-      if (qt) qt.artUrl = finalUrl;
-
-      if (
-        window.SonoraAndroid &&
-        typeof window.SonoraAndroid.updateTrackMetadata === "function"
-      ) {
-        const merged = findTrackById(id);
-        window.SonoraAndroid.updateTrackMetadata(
-          id,
-          merged ? merged.title : "",
-          merged ? merged.artist : "",
-          merged ? merged.album : "",
-          finalUrl
-        );
-      }
-    }
-    saveTrackEdits();
-    renderedTrackKey = "";
-
+    // Inside "Обложка и теги": keep cover strictly in RAM until "Сохранить" embeds it into the audio file!
     if (ctx.mode === "editForm") {
-      state.pendingEditCoverUrl = finalUrl;
-      state.pendingEditRawCoverUrl = ctx.rawDataUrl || finalUrl;
+      if (!croppedDataUrl) {
+        showToast("Не удалось подготовить обложку");
+        return;
+      }
+      state.pendingEditCoverUrl = croppedDataUrl;
+      state.pendingEditRawCoverUrl = ctx.rawDataUrl || croppedDataUrl;
       state.contextTrackIds = ids.slice();
       state.coverPickContext = null;
       openModal("editTracks");
       renderAll();
-      showToast("✓ Обложка применена!");
+      showToast("✓ Обложка выбрана — нажмите «Сохранить изменения»");
       return;
     }
 
+    // Direct quick cover pick: embed directly into audio track files on Android (zero private storage bloat!)
+    if (
+      window.SonoraAndroid &&
+      typeof window.SonoraAndroid.embedTracksMetadataAndCover === "function"
+    ) {
+      const embedTargets = [];
+      for (const id of ids) {
+        const tr = findTrackById(id);
+        const raw = (state.userTracks || []).find((u) => u && u.id === id);
+        const uri = (raw && raw.uri) || (tr && tr.uri) || "";
+        if (!uri || (tr && tr.isBundled)) continue;
+        embedTargets.push({
+          id,
+          uri,
+          safUri: (raw && raw.safUri) || "",
+          albumId: raw && typeof raw.albumId === "number" ? raw.albumId : -1,
+          fileName: (raw && raw.fileName) || (tr && tr.fileName) || "",
+          title: (tr && tr.title) || "",
+          artist: (tr && tr.artist) || "",
+          album: (tr && tr.album) || "",
+          oldArtUrl: (tr && tr.artUrl) || ""
+        });
+      }
+      state.coverPickContext = null;
+      if (state.selectionMode) setSelectionMode(false);
+      closeModal();
+      if (embedTargets.length > 0) {
+        showToast("⏳ Вшиваем обложку в аудиофайл...");
+        embedMetadataAndCoversIntoFilesNative({
+          coverAction: "set",
+          coverDataUrl: croppedDataUrl,
+          tracks: embedTargets
+        }).then((res) => {
+          if (res && res.ok && Array.isArray(res.items) && res.items.length > 0) {
+            applyEmbeddedTrackResultsToState(res.items);
+            renderedTrackKey = "";
+            renderAll();
+            showToast("✓ Обложка вшита в аудиофайл!");
+          } else if (res && res.denied) {
+            showToast("Разрешите изменение аудиофайла для вшивания обложки");
+          } else {
+            showToast("Не удалось вшить обложку в этот формат файла");
+          }
+        });
+        return;
+      }
+    }
+
+    // Browser preview / bundled demo fallback (in-memory data URL only)
+    for (const id of ids) {
+      const curEdit = Object.assign({}, state.trackEdits[id] || {});
+      curEdit.artUrl = croppedDataUrl;
+      state.trackEdits[id] = curEdit;
+      const qt = engine.queue.find((q) => q.id === id);
+      if (qt) qt.artUrl = croppedDataUrl;
+    }
+    saveTrackEdits();
+    renderedTrackKey = "";
     state.coverPickContext = null;
     if (state.selectionMode) setSelectionMode(false);
     closeModal();
@@ -12946,7 +13124,7 @@
         { title: first.title, artist: first.artist, uri: first.uri || "", albumId: first.albumId, artUrl: "" };
       const getEffectiveEditArtUrl = () => {
         if (state.pendingEditCoverUrl === "__reset__") {
-          return rawOrig.artUrl || "";
+          return "__none__";
         }
         if (state.pendingEditCoverUrl !== undefined) {
           return state.pendingEditCoverUrl || "";
@@ -13288,23 +13466,113 @@
         }
       }
 
-      const commitSave = () => {
+      let saveInFlight = false;
+      const commitSave = async () => {
+        if (saveInFlight) return;
         haptic();
         const newTitle = document.getElementById("edit-inp-title")?.value.trim();
         const newArtist = document.getElementById("edit-inp-artist")?.value.trim();
         const newAlbum = document.getElementById("edit-inp-album")?.value.trim();
 
+        let coverAction = "keep";
+        let coverDataUrl = "";
+        if (state.pendingEditCoverUrl !== undefined) {
+          if (state.pendingEditCoverUrl === "__reset__") {
+            coverAction = "clear";
+          } else if (state.pendingEditCoverUrl) {
+            coverAction = "set";
+            coverDataUrl = state.pendingEditCoverUrl;
+          }
+        }
+
+        if (
+          window.SonoraAndroid &&
+          typeof window.SonoraAndroid.embedTracksMetadataAndCover === "function"
+        ) {
+          const nativeTargets = [];
+          const fallbackMemoryTracks = [];
+          for (const t of tracks) {
+            const raw = (state.userTracks || []).find((u) => u && u.id === t.id);
+            const uri = (raw && raw.uri) || t.uri || "";
+            const targetTitle = isSingle && newTitle ? newTitle : t.title || "";
+            const targetArtist = newArtist ? newArtist : t.artist || "";
+            const targetAlbum = newAlbum ? newAlbum : t.album || "";
+            if (uri && !t.isBundled) {
+              nativeTargets.push({
+                id: t.id,
+                uri,
+                safUri: (raw && raw.safUri) || "",
+                albumId: raw && typeof raw.albumId === "number" ? raw.albumId : -1,
+                fileName: (raw && raw.fileName) || t.fileName || "",
+                title: targetTitle,
+                artist: targetArtist,
+                album: targetAlbum,
+                oldArtUrl: t.artUrl || ""
+              });
+            } else {
+              fallbackMemoryTracks.push(t);
+            }
+          }
+
+          if (nativeTargets.length > 0) {
+            saveInFlight = true;
+            const saveBtn = document.getElementById("btn-save-track-edits");
+            const origLabel = saveBtn ? saveBtn.textContent : "";
+            if (saveBtn) {
+              saveBtn.disabled = true;
+              saveBtn.textContent = "⏳ Вшиваем в файл...";
+            }
+            const res = await embedMetadataAndCoversIntoFilesNative({
+              coverAction,
+              coverDataUrl,
+              tracks: nativeTargets
+            });
+            saveInFlight = false;
+            if (res && res.denied && (!res.writtenCount || res.writtenCount === 0)) {
+              if (saveBtn) {
+                saveBtn.disabled = false;
+                saveBtn.textContent = origLabel || "✓ Сохранить изменения";
+              }
+              showToast("Разрешите изменение аудиофайла, чтобы вшить обложку внутрь трека");
+              return;
+            }
+            if (res && res.ok && Array.isArray(res.items) && res.items.length > 0) {
+              applyEmbeddedTrackResultsToState(res.items);
+            }
+            // Apply metadata to any bundled/non-file tracks if selected alongside
+            for (const ft of fallbackMemoryTracks) {
+              const curEdit = Object.assign({}, state.trackEdits[ft.id] || {});
+              if (isSingle && newTitle) curEdit.title = newTitle;
+              if (newArtist) curEdit.artist = newArtist;
+              if (newAlbum) curEdit.album = newAlbum;
+              if (coverAction === "clear") curEdit.artUrl = "__none__";
+              state.trackEdits[ft.id] = curEdit;
+            }
+            if (fallbackMemoryTracks.length > 0) saveTrackEdits();
+            pruneOrphanCustomCovers();
+            renderedTrackKey = "";
+            if (state.selectionMode) setSelectionMode(false);
+            closeModal();
+            renderAll();
+            showToast(
+              res && res.ok
+                ? "✓ Обложка и теги вшиты в аудиофайл!"
+                : "Не удалось перезаписать контейнер этого файла"
+            );
+            return;
+          }
+        }
+
+        // Web preview / bundled demo fallback (zero native disk files)
         for (const t of tracks) {
           const curEdit = Object.assign({}, state.trackEdits[t.id] || {});
           if (isSingle && newTitle) curEdit.title = newTitle;
           if (newArtist) curEdit.artist = newArtist;
           if (newAlbum) curEdit.album = newAlbum;
-          if (state.pendingEditCoverUrl !== undefined) {
-            if (state.pendingEditCoverUrl === "__reset__") {
-              delete curEdit.artUrl;
-            } else {
-              curEdit.artUrl = persistCoverDataUrl(state.pendingEditCoverUrl);
-            }
+          if (coverAction === "clear") {
+            curEdit.artUrl = "__none__";
+          } else if (coverAction === "set" && coverDataUrl) {
+            curEdit.artUrl = coverDataUrl;
           }
           state.trackEdits[t.id] = curEdit;
 
@@ -13332,6 +13600,7 @@
         }
 
         saveTrackEdits();
+        pruneOrphanCustomCovers();
         renderedTrackKey = "";
         if (state.selectionMode) setSelectionMode(false);
         closeModal();
@@ -14833,7 +15102,7 @@
         );
       });
     } else if (type === "aboutUs") {
-      const appVer = window.SONORA_APP_VERSION || "1.9.52";
+      const appVer = window.SONORA_APP_VERSION || "1.9.53";
       const buildNum =
         window.SONORA_REAL_BUILD_COUNT ||
         (Array.isArray(window.SONORA_CHANGELOG) ? window.SONORA_CHANGELOG.length : 64);
