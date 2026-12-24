@@ -213,7 +213,7 @@ public class OnlineAudioManager {
         }
         String pId = identifyTrustedPlatformId(host);
         if ("lyrics_lrclib".equals(pId) || "lyrics_lrccx".equals(pId)) {
-            return "SonoraPlayer/1.9.51 (https://github.com/1000OfDead/Sonora)";
+            return "SonoraPlayer/1.9.52 (https://github.com/1000OfDead/Sonora)";
         }
         if ("bandcamp".equals(pId) || "archive".equals(pId)) {
             return NATIVE_APP_USER_AGENT;
@@ -369,11 +369,18 @@ public class OnlineAudioManager {
         if (h.equals("archive.org") || h.endsWith(".archive.org")) {
             return "archive";
         }
+        if (h.equals("itunes.apple.com") || h.endsWith(".itunes.apple.com")
+                || h.endsWith(".mzstatic.com")) {
+            return "itunes";
+        }
+        if (h.equals("api.deezer.com") || h.equals("deezer.com")
+                || h.endsWith(".deezer.com") || h.endsWith(".dzcdn.net")) {
+            return "deezer";
+        }
         if (h.equals("hitmotop.com") || h.endsWith(".hitmotop.com")
                 || h.equals("hitmox.net") || h.endsWith(".hitmox.net")
                 || h.equals("hitmox.org") || h.endsWith(".hitmox.org")
-                || h.endsWith(".deliciousoranges.com") || h.endsWith(".deliciouspeaches.com")
-                || h.endsWith(".mzstatic.com")) {
+                || h.endsWith(".deliciousoranges.com") || h.endsWith(".deliciouspeaches.com")) {
             return "hitmotop";
         }
         if (h.equals("soundcloud.com") || h.endsWith(".soundcloud.com")
@@ -418,6 +425,8 @@ public class OnlineAudioManager {
     public static String platformDisplayName(String platformId) {
         if ("bandcamp".equals(platformId)) return "Bandcamp";
         if ("archive".equals(platformId)) return "Archive.org";
+        if ("itunes".equals(platformId)) return "iTunes HD";
+        if ("deezer".equals(platformId)) return "Deezer HD";
         if ("hitmotop".equals(platformId)) return "Hitmotop";
         if ("soundcloud".equals(platformId)) return "SoundCloud";
         if ("ytmusic".equals(platformId)) return "YT Music";
@@ -8050,6 +8059,370 @@ public class OnlineAudioManager {
                 .replaceAll("\\[(?:official|audio|video|lyric|lyrics|visualizer|hd|hq|4k)[^\\]]*\\]", " ")
                 .replaceAll("[^\\p{L}\\p{N}]+", " ")
                 .trim();
+    }
+
+    // ==================== INTERACTIVE ONLINE COVER ART SEARCH & FETCH (v1.9.52) ====================
+
+    private static class ScoredCoverItem {
+        final JSONObject item;
+        final int score;
+
+        ScoredCoverItem(JSONObject item, int score) {
+            this.item = item;
+            this.score = score;
+        }
+    }
+
+    public void searchCoversAsync(final String rawQuery, final SearchCallback callback) {
+        searchPool.execute(() -> {
+            JSONObject out = new JSONObject();
+            try {
+                final String q = rawQuery != null ? rawQuery.trim() : "";
+                if (q.isEmpty()) {
+                    out.put("ok", false);
+                    out.put("error", "Введите название трека или исполнителя");
+                    out.put("items", new JSONArray());
+                    callback.onResult(out);
+                    return;
+                }
+                if (!isNetworkAvailable()) {
+                    out.put("ok", false);
+                    out.put("online", false);
+                    out.put("error", "Нет подключения к интернету");
+                    out.put("items", new JSONArray());
+                    callback.onResult(out);
+                    return;
+                }
+
+                // Direct HTTPS image URL or music platform link pasted into cover search
+                if (q.startsWith("https://")
+                        || q.regionMatches(true, 0, "spotify:", 0, 8)
+                        || q.regionMatches(true, 0, "open.spotify.com/", 0, 17)
+                        || q.regionMatches(true, 0, "spotify.link/", 0, 13)) {
+                    String cleanUrl = extractCleanHttpsUrl(q);
+                    JSONArray items = new JSONArray();
+                    Set<String> seen = new HashSet<>();
+                    try {
+                        JSONArray resolved = resolveAnySupportedUrlItems(cleanUrl);
+                        if (resolved != null) {
+                            for (int i = 0; i < resolved.length() && items.length() < 18; i++) {
+                                JSONObject tr = resolved.optJSONObject(i);
+                                if (tr == null) continue;
+                                String art = tr.optString("artUrl", "").trim();
+                                if (art.startsWith("https://") && seen.add(art)) {
+                                    JSONObject c = new JSONObject();
+                                    c.put("id", "url_cov_" + i);
+                                    c.put("title", tr.optString("title", "Обложка по ссылке"));
+                                    c.put("artist", tr.optString("artist", ""));
+                                    c.put("source", tr.optString("platformName", "Ссылка"));
+                                    c.put("thumbUrl", art);
+                                    c.put("artUrl", art);
+                                    items.put(c);
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+
+                    if (cleanUrl.startsWith("https://") && seen.add(cleanUrl)) {
+                        String host = "";
+                        try { host = new URL(cleanUrl).getHost(); } catch (Exception ignored) {}
+                        JSONObject direct = new JSONObject();
+                        direct.put("id", "direct_img_0");
+                        direct.put("title", "Прямое изображение");
+                        direct.put("artist", host);
+                        direct.put("source", "HTTPS");
+                        direct.put("thumbUrl", cleanUrl);
+                        direct.put("artUrl", cleanUrl);
+                        items.put(direct);
+                    }
+                    out.put("ok", true);
+                    out.put("online", true);
+                    out.put("query", q);
+                    out.put("items", items);
+                    callback.onResult(out);
+                    return;
+                }
+
+                // Split "Artist - Title" / "Artist — Title" if present for sharper relevance scoring
+                String targetArtist = "";
+                String targetTitle = q;
+                Matcher splitM = Pattern.compile("^(.+?)\\s+[-—–]\\s+(.+)$").matcher(q);
+                if (splitM.matches()) {
+                    targetArtist = splitM.group(1).trim();
+                    targetTitle = splitM.group(2).trim();
+                }
+                final String fTitle = targetTitle;
+                final String fArtist = targetArtist;
+                final String cleanSearchTerm = (fArtist.isEmpty() ? fTitle : (fArtist + " " + fTitle)).trim();
+
+                List<Callable<List<ScoredCoverItem>>> tasks = new ArrayList<>();
+                tasks.add(() -> queryItunesCoverItems(cleanSearchTerm, fTitle, fArtist));
+                tasks.add(() -> queryDeezerCoverItems(cleanSearchTerm, fTitle, fArtist));
+                tasks.add(() -> queryProviderCoverItems("hitmotop", cleanSearchTerm, fTitle, fArtist));
+                tasks.add(() -> queryProviderCoverItems("bandcamp", cleanSearchTerm, fTitle, fArtist));
+                tasks.add(() -> queryProviderCoverItems("ytmusic", cleanSearchTerm, fTitle, fArtist));
+                tasks.add(() -> queryProviderCoverItems("soundcloud", cleanSearchTerm, fTitle, fArtist));
+
+                List<Future<List<ScoredCoverItem>>> futures = new ArrayList<>();
+                for (Callable<List<ScoredCoverItem>> task : tasks) {
+                    futures.add(searchPool.submit(task));
+                }
+
+                long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(5200);
+                List<ScoredCoverItem> merged = new ArrayList<>();
+                for (Future<List<ScoredCoverItem>> fut : futures) {
+                    long remNs = deadlineNs - System.nanoTime();
+                    try {
+                        List<ScoredCoverItem> part = remNs > 0
+                                ? fut.get(remNs, TimeUnit.NANOSECONDS)
+                                : (fut.isDone() ? fut.get() : null);
+                        if (part != null) merged.addAll(part);
+                    } catch (Throwable ignored) {
+                        fut.cancel(true);
+                    }
+                }
+
+                Collections.sort(merged, (a, b) -> Integer.compare(b.score, a.score));
+
+                JSONArray items = new JSONArray();
+                Set<String> seenUrls = new HashSet<>();
+                for (ScoredCoverItem sc : merged) {
+                    if (items.length() >= 24) break;
+                    if (sc == null || sc.item == null) continue;
+                    String artUrl = sc.item.optString("artUrl", "").trim();
+                    if (!artUrl.startsWith("https://")) continue;
+                    String dedupeKey = artUrl.replaceFirst("\\?.*$", "").toLowerCase(Locale.US);
+                    if (!seenUrls.add(dedupeKey)) continue;
+                    items.put(sc.item);
+                }
+
+                out.put("ok", true);
+                out.put("online", true);
+                out.put("query", q);
+                out.put("items", items);
+            } catch (Throwable e) {
+                try {
+                    out.put("ok", false);
+                    out.put("online", true);
+                    out.put("error", e.getMessage() != null ? e.getMessage() : "Ошибка поиска обложек");
+                    out.put("items", new JSONArray());
+                } catch (JSONException ignored) {}
+            }
+            callback.onResult(out);
+        });
+    }
+
+    private List<ScoredCoverItem> queryItunesCoverItems(String query, String targetTitle, String targetArtist) {
+        List<ScoredCoverItem> out = new ArrayList<>();
+        Set<String> seenBase = new HashSet<>();
+        String[] entities = new String[]{"song", "album"};
+        for (String entity : entities) {
+            try {
+                int lim = "song".equals(entity) ? 10 : 6;
+                String url = "https://itunes.apple.com/search?media=music&entity=" + entity
+                        + "&limit=" + lim + "&term=" + URLEncoder.encode(query, "UTF-8");
+                String body = fetchTextSafe(url, null, 4000, 4800);
+                if (body == null || body.isEmpty()) continue;
+                JSONObject root = new JSONObject(body);
+                JSONArray results = root.optJSONArray("results");
+                if (results == null) continue;
+                for (int i = 0; i < results.length(); i++) {
+                    JSONObject r = results.optJSONObject(i);
+                    if (r == null) continue;
+                    String art100 = r.optString("artworkUrl100", "").trim();
+                    if (!art100.startsWith("https://")) continue;
+                    String baseKey = art100.replace("100x100bb", "");
+                    if (!seenBase.add(baseKey)) continue;
+
+                    String title = r.optString("trackName", r.optString("collectionName", "")).trim();
+                    String artist = r.optString("artistName", "").trim();
+                    String album = r.optString("collectionName", "").trim();
+                    String thumbUrl = art100.replace("100x100bb", "300x300bb");
+                    String hdUrl = art100.replace("100x100bb", "600x600bb");
+
+                    int sc = scoreCoverCandidate(targetTitle, targetArtist, title.isEmpty() ? album : title, artist) + 18;
+                    JSONObject item = new JSONObject();
+                    item.put("id", "it_" + entity + "_" + i + "_" + Math.abs(hdUrl.hashCode()));
+                    item.put("title", title.isEmpty() ? album : title);
+                    item.put("artist", artist);
+                    item.put("album", album);
+                    item.put("source", "iTunes HD");
+                    item.put("thumbUrl", thumbUrl);
+                    item.put("artUrl", hdUrl);
+                    out.add(new ScoredCoverItem(item, sc - i));
+                }
+            } catch (Throwable ignored) {}
+        }
+        return out;
+    }
+
+    private List<ScoredCoverItem> queryDeezerCoverItems(String query, String targetTitle, String targetArtist) {
+        List<ScoredCoverItem> out = new ArrayList<>();
+        try {
+            String url = "https://api.deezer.com/search?limit=12&q=" + URLEncoder.encode(query, "UTF-8");
+            String body = fetchTextSafe(url, null, 4000, 4800);
+            if (body == null || body.isEmpty()) return out;
+            JSONObject root = new JSONObject(body);
+            JSONArray data = root.optJSONArray("data");
+            if (data == null) return out;
+
+            Set<Long> seenAlbums = new HashSet<>();
+            for (int i = 0; i < data.length(); i++) {
+                JSONObject r = data.optJSONObject(i);
+                if (r == null) continue;
+                JSONObject albumObj = r.optJSONObject("album");
+                JSONObject artistObj = r.optJSONObject("artist");
+                if (albumObj == null) continue;
+                long albId = albumObj.optLong("id", 0L);
+                if (albId > 0 && !seenAlbums.add(albId)) continue;
+
+                String hdUrl = albumObj.optString("cover_xl", "").trim();
+                if (!hdUrl.startsWith("https://")) {
+                    hdUrl = albumObj.optString("cover_big", "").trim();
+                }
+                if (!hdUrl.startsWith("https://")) continue;
+                String thumbUrl = albumObj.optString("cover_medium", hdUrl).trim();
+                if (!thumbUrl.startsWith("https://")) thumbUrl = hdUrl;
+
+                String title = r.optString("title", "").trim();
+                String artist = artistObj != null ? artistObj.optString("name", "").trim() : "";
+                String album = albumObj.optString("title", "").trim();
+                int sc = scoreCoverCandidate(targetTitle, targetArtist, title, artist) + 16;
+
+                JSONObject item = new JSONObject();
+                item.put("id", "dz_" + (albId > 0 ? albId : i));
+                item.put("title", title.isEmpty() ? album : title);
+                item.put("artist", artist);
+                item.put("album", album);
+                item.put("source", "Deezer HD");
+                item.put("thumbUrl", thumbUrl);
+                item.put("artUrl", hdUrl);
+                out.add(new ScoredCoverItem(item, sc - i));
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    private List<ScoredCoverItem> queryProviderCoverItems(
+            String provider,
+            String query,
+            String targetTitle,
+            String targetArtist
+    ) {
+        List<ScoredCoverItem> out = new ArrayList<>();
+        try {
+            List<RankedTrack> list = null;
+            String sourceLabel = "Web";
+            int squareBonus = 8;
+            if ("ytmusic".equals(provider)) {
+                list = queryYouTubeMusicTracks(query, FAST_YTM_TIMEOUT_MS);
+                sourceLabel = "YT Music";
+                squareBonus = 4;
+            } else if ("soundcloud".equals(provider)) {
+                list = querySoundCloudTracks(query, FAST_SC_TIMEOUT_MS);
+                sourceLabel = "SoundCloud";
+                squareBonus = 10;
+            } else if ("bandcamp".equals(provider)) {
+                list = queryBandcampTracks(query);
+                sourceLabel = "Bandcamp";
+                squareBonus = 12;
+            } else if ("hitmotop".equals(provider)) {
+                list = queryHitmotopTracks(query, false);
+                sourceLabel = "Hitmotop";
+                squareBonus = 9;
+            }
+            if (list == null || list.isEmpty()) return out;
+
+            int lim = Math.min(8, list.size());
+            Set<String> seen = new HashSet<>();
+            for (int i = 0; i < lim; i++) {
+                JSONObject it = list.get(i).item;
+                if (it == null) continue;
+                String art = it.optString("artUrl", "").trim();
+                if (!art.startsWith("https://")) continue;
+                if ("soundcloud".equals(provider)) {
+                    art = art.replace("-large.", "-t500x500.");
+                }
+                if (!seen.add(art)) continue;
+
+                String title = it.optString("title", "").trim();
+                String artist = it.optString("artist", "").trim();
+                int sc = scoreCoverCandidate(targetTitle, targetArtist, title, artist) + squareBonus;
+
+                JSONObject item = new JSONObject();
+                item.put("id", provider + "_cov_" + i + "_" + Math.abs(art.hashCode()));
+                item.put("title", title);
+                item.put("artist", artist);
+                item.put("album", "");
+                item.put("source", sourceLabel);
+                item.put("thumbUrl", art);
+                item.put("artUrl", art);
+                out.add(new ScoredCoverItem(item, sc - i));
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    public void fetchRemoteCoverDataUrlAsync(final String artUrl, final SearchCallback callback) {
+        searchPool.execute(() -> {
+            JSONObject out = new JSONObject();
+            try {
+                String cleanUrl = extractCleanHttpsUrl(artUrl);
+                if (!cleanUrl.startsWith("https://")) {
+                    out.put("ok", false);
+                    out.put("error", "Некорректная HTTPS-ссылка на обложку");
+                    callback.onResult(out);
+                    return;
+                }
+                SavedArtwork saved = saveAndDecodeRemoteArtwork(cleanUrl, null);
+                if (saved == null || saved.jpegBytes == null || saved.jpegBytes.length < 32) {
+                    out.put("ok", false);
+                    out.put("error", "Не удалось загрузить изображение обложки");
+                    callback.onResult(out);
+                    return;
+                }
+                String rawB64 = "data:image/jpeg;base64,"
+                        + Base64.encodeToString(saved.jpegBytes, Base64.NO_WRAP);
+                String squareB64 = rawB64;
+                if (Math.abs(saved.width - saved.height) > 4) {
+                    Bitmap bmp = BitmapFactory.decodeByteArray(saved.jpegBytes, 0, saved.jpegBytes.length);
+                    if (bmp != null) {
+                        int w = bmp.getWidth();
+                        int h = bmp.getHeight();
+                        int side = Math.min(w, h);
+                        if (side > 0) {
+                            Bitmap sq = Bitmap.createBitmap(
+                                    bmp,
+                                    Math.max(0, (w - side) / 2),
+                                    Math.max(0, (h - side) / 2),
+                                    side,
+                                    side
+                            );
+                            ByteArrayOutputStream sqBos = new ByteArrayOutputStream(96 * 1024);
+                            sq.compress(Bitmap.CompressFormat.JPEG, 90, sqBos);
+                            byte[] sqBytes = sqBos.toByteArray();
+                            if (sqBytes.length >= 32) {
+                                squareB64 = "data:image/jpeg;base64,"
+                                        + Base64.encodeToString(sqBytes, Base64.NO_WRAP);
+                            }
+                            if (sq != bmp) sq.recycle();
+                        }
+                        bmp.recycle();
+                    }
+                }
+                out.put("ok", true);
+                out.put("rawDataUrl", rawB64);
+                out.put("squareDataUrl", squareB64);
+                out.put("width", saved.width);
+                out.put("height", saved.height);
+            } catch (Throwable e) {
+                try {
+                    out.put("ok", false);
+                    out.put("error", e.getMessage() != null ? e.getMessage() : "Ошибка загрузки обложки");
+                } catch (JSONException ignored) {}
+            }
+            callback.onResult(out);
+        });
     }
 
     // ==================== MULTI-SOURCE LYRICS ENGINE (SERVICE + LRCLIB + NETEASE + OVH) ====================

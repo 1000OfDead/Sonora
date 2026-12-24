@@ -16,9 +16,9 @@ const crypto = require("crypto");
 
 const PORT = Number(process.env.PORT || 3000);
 const WWW_ROOT = path.join(__dirname, "android", "assets", "www");
-const APK_PATH = fs.existsSync("/home/user/Sonora-v1.9.51.apk")
-  ? "/home/user/Sonora-v1.9.51.apk"
-  : path.join(__dirname, "dist", "Sonora-v1.9.51.apk");
+const APK_PATH = fs.existsSync("/home/user/Sonora-v1.9.52.apk")
+  ? "/home/user/Sonora-v1.9.52.apk"
+  : path.join(__dirname, "dist", "Sonora-v1.9.52.apk");
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -95,12 +95,17 @@ function identifyTrustedPlatformId(host) {
   if (h === "archive.org" || h.endsWith(".archive.org")) {
     return "archive";
   }
+  if (h === "itunes.apple.com" || h.endsWith(".itunes.apple.com") || h.endsWith(".mzstatic.com")) {
+    return "itunes";
+  }
+  if (h === "api.deezer.com" || h === "deezer.com" || h.endsWith(".deezer.com") || h.endsWith(".dzcdn.net")) {
+    return "deezer";
+  }
   if (
     h === "hitmotop.com" || h.endsWith(".hitmotop.com") ||
     h === "hitmox.net" || h.endsWith(".hitmox.net") ||
     h === "hitmox.org" || h.endsWith(".hitmox.org") ||
-    h.endsWith(".deliciousoranges.com") || h.endsWith(".deliciouspeaches.com") ||
-    h.endsWith(".mzstatic.com")
+    h === "deliciousoranges.com" || h.endsWith(".deliciousoranges.com") || h.endsWith(".deliciouspeaches.com")
   ) {
     return "hitmotop";
   }
@@ -2891,6 +2896,222 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // ==================== MULTI-SOURCE ONLINE COVER ART SEARCH (/api/online/covers & /api/online/cover-data) ====================
+  if (cleanUrl === "/api/online/covers") {
+    const q = (parsedUrl.searchParams.get("q") || "").trim();
+    if (!q) {
+      sendJson(res, 200, { ok: false, error: "Введите название трека или исполнителя", items: [] });
+      return;
+    }
+    try {
+      if (q.startsWith("https://")) {
+        const cleanHttps = extractCleanHttpsUrl(q);
+        const items = [];
+        const seen = new Set();
+        try {
+          const resolved = await resolveAnyUrlItems(cleanHttps);
+          for (const tr of resolved || []) {
+            if (tr && tr.artUrl && tr.artUrl.startsWith("https://") && !seen.has(tr.artUrl) && items.length < 18) {
+              seen.add(tr.artUrl);
+              items.push({
+                id: `url_cov_${items.length}`,
+                title: tr.title || "Обложка по ссылке",
+                artist: tr.artist || "",
+                source: tr.platformName || "Ссылка",
+                thumbUrl: tr.artUrl,
+                artUrl: tr.artUrl
+              });
+            }
+          }
+        } catch {}
+        if (cleanHttps.startsWith("https://") && !seen.has(cleanHttps)) {
+          let host = "";
+          try { host = new URL(cleanHttps).host; } catch {}
+          items.push({
+            id: "direct_img_0",
+            title: "Прямое изображение",
+            artist: host,
+            source: "HTTPS",
+            thumbUrl: cleanHttps,
+            artUrl: cleanHttps
+          });
+        }
+        sendJson(res, 200, { ok: true, online: true, query: q, items });
+        return;
+      }
+
+      const fetchJsonQuick = async (url, timeout = 4500) => {
+        const buf = await fetchBufferSafe(url, 2 * 1024 * 1024, { Accept: "application/json" }, timeout);
+        return JSON.parse(buf.toString("utf8"));
+      };
+
+      const itunesJob = (async () => {
+        const out = [];
+        const seenBase = new Set();
+        for (const entity of ["song", "album"]) {
+          try {
+            const lim = entity === "song" ? 10 : 6;
+            const root = await fetchJsonQuick(
+              `https://itunes.apple.com/search?media=music&entity=${entity}&limit=${lim}&term=${encodeURIComponent(q)}`
+            );
+            for (const [idx, r] of (root.results || []).entries()) {
+              const art100 = String((r && r.artworkUrl100) || "").trim();
+              if (!art100.startsWith("https://")) continue;
+              const base = art100.replace("100x100bb", "");
+              if (seenBase.has(base)) continue;
+              seenBase.add(base);
+              const hdUrl = art100.replace("100x100bb", "600x600bb");
+              out.push({
+                score: 95 - idx,
+                item: {
+                  id: `it_${entity}_${idx}`,
+                  title: r.trackName || r.collectionName || "",
+                  artist: r.artistName || "",
+                  album: r.collectionName || "",
+                  source: "iTunes HD",
+                  thumbUrl: art100.replace("100x100bb", "300x300bb"),
+                  artUrl: hdUrl
+                }
+              });
+            }
+          } catch {}
+        }
+        return out;
+      })();
+
+      const deezerJob = (async () => {
+        const out = [];
+        try {
+          const root = await fetchJsonQuick(`https://api.deezer.com/search?limit=12&q=${encodeURIComponent(q)}`);
+          const seenAlb = new Set();
+          for (const [idx, r] of (root.data || []).entries()) {
+            const alb = r && r.album;
+            if (!alb) continue;
+            if (alb.id && seenAlb.has(alb.id)) continue;
+            if (alb.id) seenAlb.add(alb.id);
+            const hdUrl = String(alb.cover_xl || alb.cover_big || "").trim();
+            if (!hdUrl.startsWith("https://")) continue;
+            out.push({
+              score: 92 - idx,
+              item: {
+                id: `dz_${alb.id || idx}`,
+                title: r.title || alb.title || "",
+                artist: (r.artist && r.artist.name) || "",
+                album: alb.title || "",
+                source: "Deezer HD",
+                thumbUrl: String(alb.cover_medium || hdUrl).trim(),
+                artUrl: hdUrl
+              }
+            });
+          }
+        } catch {}
+        return out;
+      })();
+
+      const providerWrap = async (fn, source, baseScore) => {
+        try {
+          const list = await fn();
+          const out = [];
+          const seen = new Set();
+          for (const [idx, rt] of (list || []).slice(0, 8).entries()) {
+            const it = rt && rt.item;
+            if (!it || !it.artUrl || !String(it.artUrl).startsWith("https://")) continue;
+            let art = String(it.artUrl).trim();
+            if (source === "SoundCloud") art = art.replace("-large.", "-t500x500.");
+            if (seen.has(art)) continue;
+            seen.add(art);
+            out.push({
+              score: baseScore - idx,
+              item: {
+                id: `${source}_${idx}`,
+                title: it.title || "",
+                artist: it.artist || "",
+                album: "",
+                source,
+                thumbUrl: art,
+                artUrl: art
+              }
+            });
+          }
+          return out;
+        } catch {
+          return [];
+        }
+      };
+
+      const parts = await Promise.all([
+        itunesJob,
+        deezerJob,
+        providerWrap(() => queryBandcamp(q), "Bandcamp", 84),
+        providerWrap(() => queryHitmotop(q, false), "Hitmotop", 82),
+        providerWrap(() => querySoundCloud(q), "SoundCloud", 80),
+        providerWrap(() => queryYouTubeMusic(q), "YT Music", 78)
+      ]);
+      const merged = parts.flat().sort((a, b) => b.score - a.score);
+      const items = [];
+      const seenUrls = new Set();
+      for (const entry of merged) {
+        if (items.length >= 24) break;
+        const key = entry.item.artUrl.replace(/\?.*$/, "").toLowerCase();
+        if (seenUrls.has(key)) continue;
+        seenUrls.add(key);
+        items.push(entry.item);
+      }
+      sendJson(res, 200, { ok: true, online: true, query: q, items });
+    } catch (err) {
+      sendJson(res, 200, { ok: false, error: err.message || "Ошибка поиска обложек", items: [] });
+    }
+    return;
+  }
+
+  if (cleanUrl === "/api/online/cover-data") {
+    const rawUrl = extractCleanHttpsUrl(parsedUrl.searchParams.get("url") || "");
+    if (!rawUrl.startsWith("https://")) {
+      sendJson(res, 200, { ok: false, error: "Некорректная HTTPS-ссылка" });
+      return;
+    }
+    try {
+      const check = await validateOnlineUrlSafety(rawUrl, true);
+      if (!check.safe) {
+        sendJson(res, 200, { ok: false, error: check.reason || "Небезопасный адрес" });
+        return;
+      }
+      const { res: upRes } = await openSafeHttpsStream(rawUrl, { Accept: "image/*,*/*;q=0.8" }, 9000);
+      const code = upRes.statusCode || 0;
+      if (code < 200 || code >= 300) {
+        upRes.resume();
+        sendJson(res, 200, { ok: false, error: `HTTP ${code}` });
+        return;
+      }
+      const ctype = String(upRes.headers["content-type"] || "image/jpeg").split(";")[0].trim();
+      const mime = ctype.startsWith("image/") ? ctype : "image/jpeg";
+      const chunks = [];
+      let total = 0;
+      await new Promise((resolve, reject) => {
+        upRes.on("data", (c) => {
+          total += c.length;
+          if (total > 6 * 1024 * 1024) {
+            upRes.destroy(new Error("Слишком большой файл изображения"));
+            return;
+          }
+          chunks.push(c);
+        });
+        upRes.on("end", resolve);
+        upRes.on("error", reject);
+      });
+      const buf = Buffer.concat(chunks);
+      if (buf.length < 32) {
+        sendJson(res, 200, { ok: false, error: "Пустой ответ сервера" });
+        return;
+      }
+      const dataUrl = `data:${mime};base64,${buf.toString("base64")}`;
+      sendJson(res, 200, { ok: true, rawDataUrl: dataUrl, squareDataUrl: dataUrl });
+    } catch (err) {
+      sendJson(res, 200, { ok: false, error: err.message || "Ошибка загрузки изображения" });
+    }
+    return;
+  }
+
   // ==================== YANDEX MUSIC OAUTH TOKEN ENDPOINT (PREVIEW) ====================
   if (cleanUrl === "/api/online/yandex-token") {
     if (req.method === "POST") {
@@ -3094,19 +3315,19 @@ const server = http.createServer(async (req, res) => {
       sha256 = crypto.createHash("sha256").update(buf).digest("hex");
     }
     const manifest = {
-      versionName: "1.9.51",
-      versionCode: 241,
-      realBuildCount: 72,
-      title: "Устранение обрывов концовки треков (полная доигровка аудио-буфера и PCM-тракт)",
-      summary: "Полностью устранено обрезание концовок треков: добавлена доигровка буфера AudioFlinger и Bluetooth A2DP перед сбросом MediaPlayer, постоянная PCM аудио-сессия без усечения DSP Offload и автодокачка по HTTP Range.",
+      versionName: "1.9.52",
+      versionCode: 242,
+      realBuildCount: 73,
+      title: "Онлайн-поиск обложек треков, чистое окно тегов и перелистывание разделов свайпом",
+      summary: "В окне «Обложка и теги» добавлен мгновенный поиск HD-обложек из интернета (iTunes HD, Deezer HD, YT Music, SoundCloud, Bandcamp, Hitmotop), убрана дублирующая зелёная галочка сверху и повторы слова «обложку» на кнопках, а также включено по умолчанию перелистывание между разделами свайпом.",
       notes: [
-        "Полная доигровка хвоста трека в буфере динамика и Bluetooth-наушников A2DP (420–780 мс) без преждевременного сброса MediaPlayer",
-        "Постоянная программная PCM аудио-сессия без обрезки концовок VBR MP3/M4A аппаратным DSP Offload и без щелчков между треками",
-        "Прямое чтение через FileDescriptor и автоматическая докачка концовки треков по HTTP Range при сетевых обрывах"
+        "Онлайн-поиск квадратных HD-обложек в «Обложка и теги» по 6 базам и по прямой HTTPS-ссылке с возможностью кадрирования",
+        "Чистая шапка без дублирующей верхней зелёной галочки и лаконичные кнопки «Из галереи», «Найти в сети», «Скачать», «Сбросить»",
+        "Плавное горизонтальное перелистывание между разделами приложения свайпом (включено по умолчанию, настраивается в «Настройки → Темы»)"
       ],
       sizeBytes,
       sha256,
-      apkUrl: "/Sonora-v1.9.51.apk",
+      apkUrl: "/Sonora-v1.9.52.apk",
       publishedAt: new Date().toISOString()
     };
     res.writeHead(200, {
@@ -3128,7 +3349,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {
       "Content-Type": MIME_MAP[".apk"],
       "Content-Length": stat.size,
-      "Content-Disposition": 'attachment; filename="Sonora-v1.9.51.apk"'
+      "Content-Disposition": 'attachment; filename="Sonora-v1.9.52.apk"'
     });
     fs.createReadStream(APK_PATH).pipe(res);
     return;

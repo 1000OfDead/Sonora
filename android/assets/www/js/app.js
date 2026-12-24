@@ -40,6 +40,7 @@
     widgetOpacity: 88, // 20 .. 100 (%)
     widgetPreviewSize: "4x2", // '3x1' | '4x1' | '4x2'
     compactList: false,
+    swipeTabsEnabled: true,
     discSpinSeek: true,
     discSpinSecPerRev: 15,
     showSkip15: false,
@@ -96,6 +97,10 @@
   mergedPrefs.headphoneMultiClick =
     typeof mergedPrefs.headphoneMultiClick === "boolean"
       ? mergedPrefs.headphoneMultiClick
+      : true;
+  mergedPrefs.swipeTabsEnabled =
+    typeof mergedPrefs.swipeTabsEnabled === "boolean"
+      ? mergedPrefs.swipeTabsEnabled
       : true;
   if (window.SonoraI18n && typeof window.SonoraI18n.setLanguage === "function") {
     window.SonoraI18n.setLanguage(mergedPrefs.language);
@@ -226,6 +231,17 @@
     activeModal: null,
     contextTrackIds: [],
     pendingEditCoverUrl: undefined,
+    pendingEditRawCoverUrl: undefined,
+    pendingEditDraft: null,
+    onlineCoverPicker: {
+      open: false,
+      query: "",
+      loading: false,
+      error: "",
+      items: [],
+      selectedId: "",
+      autoSearchedKey: ""
+    },
     coverPickContext: null,
     volPopoverOpen: false,
     webLoadCounted: false,
@@ -1478,6 +1494,148 @@
         .then((data) => resolve(data || { ok: false, items: [] }))
         .catch((err) =>
           resolve({ ok: false, error: err.message || "Нет соединения с сервером", items: [] })
+        );
+    });
+  }
+
+  function requestOnlineCoverSearch(rawQuery) {
+    return new Promise((resolve) => {
+      const q = typeof rawQuery === "string" ? rawQuery.trim() : "";
+      if (!q) {
+        resolve({ ok: false, error: "Введите название трека или исполнителя", items: [] });
+        return;
+      }
+
+      if (window.SonoraAndroid && window.SonoraAndroid.searchOnlineCovers) {
+        const reqId = `covs_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const timer = setTimeout(() => {
+          if (pendingOnlineCallbacks.has(reqId)) {
+            pendingOnlineCallbacks.delete(reqId);
+            resolve({ ok: false, error: "Превышено время ожидания поиска обложек", items: [] });
+          }
+        }, 12000);
+        pendingOnlineCallbacks.set(reqId, (res) => {
+          clearTimeout(timer);
+          resolve(res || { ok: false, items: [] });
+        });
+        try {
+          window.SonoraAndroid.searchOnlineCovers(reqId, q);
+        } catch (err) {
+          clearTimeout(timer);
+          pendingOnlineCallbacks.delete(reqId);
+          resolve({ ok: false, error: err.message || "Ошибка поиска обложек", items: [] });
+        }
+        return;
+      }
+
+      const params = new URLSearchParams({ q });
+      fetch(`/api/online/covers?${params.toString()}`)
+        .then((r) => r.json())
+        .then((data) => resolve(data || { ok: false, items: [] }))
+        .catch((err) =>
+          resolve({ ok: false, error: err.message || "Нет соединения с сервером", items: [] })
+        );
+    });
+  }
+
+  function makeSquareDataUrlFromRawClient(rawDataUrl) {
+    return new Promise((resolve) => {
+      if (!rawDataUrl) {
+        resolve({ ok: false });
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        const w = img.naturalWidth || 0;
+        const h = img.naturalHeight || 0;
+        if (w <= 0 || h <= 0) {
+          resolve({ ok: true, rawDataUrl, squareDataUrl: rawDataUrl, width: 0, height: 0 });
+          return;
+        }
+        try {
+          const maxRaw = 720;
+          const rScale = w > maxRaw || h > maxRaw ? Math.min(maxRaw / w, maxRaw / h) : 1;
+          const rw = Math.max(1, Math.round(w * rScale));
+          const rh = Math.max(1, Math.round(h * rScale));
+          const rc = document.createElement("canvas");
+          rc.width = rw;
+          rc.height = rh;
+          rc.getContext("2d").drawImage(img, 0, 0, rw, rh);
+          const normRaw = rc.toDataURL("image/jpeg", 0.9);
+
+          if (Math.abs(rw - rh) <= 4) {
+            resolve({ ok: true, rawDataUrl: normRaw, squareDataUrl: normRaw, width: rw, height: rh });
+            return;
+          }
+          const side = Math.min(rw, rh);
+          const sc = document.createElement("canvas");
+          sc.width = side;
+          sc.height = side;
+          sc.getContext("2d").drawImage(
+            rc,
+            Math.max(0, Math.round((rw - side) / 2)),
+            Math.max(0, Math.round((rh - side) / 2)),
+            side,
+            side,
+            0,
+            0,
+            side,
+            side
+          );
+          const sqUrl = sc.toDataURL("image/jpeg", 0.9);
+          resolve({ ok: true, rawDataUrl: normRaw, squareDataUrl: sqUrl, width: rw, height: rh });
+        } catch (_) {
+          resolve({ ok: true, rawDataUrl, squareDataUrl: rawDataUrl, width: w, height: h });
+        }
+      };
+      img.onerror = () => resolve({ ok: false, error: "Не удалось декодировать изображение" });
+      img.src = rawDataUrl;
+    });
+  }
+
+  function requestOnlineCoverDataUrl(artUrl) {
+    return new Promise((resolve) => {
+      const cleanUrl = typeof artUrl === "string" ? artUrl.trim() : "";
+      if (!cleanUrl) {
+        resolve({ ok: false, error: "Пустая ссылка на обложку" });
+        return;
+      }
+
+      if (window.SonoraAndroid && window.SonoraAndroid.fetchOnlineCoverDataUrl) {
+        const reqId = `covf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const timer = setTimeout(() => {
+          if (pendingOnlineCallbacks.has(reqId)) {
+            pendingOnlineCallbacks.delete(reqId);
+            resolve({ ok: false, error: "Превышено время ожидания загрузки обложки" });
+          }
+        }, 14000);
+        pendingOnlineCallbacks.set(reqId, (res) => {
+          clearTimeout(timer);
+          resolve(res || { ok: false, error: "Ошибка загрузки обложки" });
+        });
+        try {
+          window.SonoraAndroid.fetchOnlineCoverDataUrl(reqId, cleanUrl);
+        } catch (err) {
+          clearTimeout(timer);
+          pendingOnlineCallbacks.delete(reqId);
+          resolve({ ok: false, error: err.message || "Ошибка загрузки обложки" });
+        }
+        return;
+      }
+
+      const params = new URLSearchParams({ url: cleanUrl });
+      fetch(`/api/online/cover-data?${params.toString()}`)
+        .then((r) => r.json())
+        .then(async (data) => {
+          if (data && data.ok && data.rawDataUrl) {
+            const sq = await makeSquareDataUrlFromRawClient(data.rawDataUrl);
+            resolve(sq.ok ? sq : data);
+          } else {
+            resolve(data || { ok: false, error: "Не удалось загрузить обложку" });
+          }
+        })
+        .catch((err) =>
+          resolve({ ok: false, error: err.message || "Ошибка загрузки обложки" })
         );
     });
   }
@@ -3634,6 +3792,7 @@
 
     if (ctx.mode === "editForm") {
       state.pendingEditCoverUrl = finalUrl;
+      state.pendingEditRawCoverUrl = ctx.rawDataUrl || finalUrl;
       state.contextTrackIds = ids.slice();
       state.coverPickContext = null;
       openModal("editTracks");
@@ -3901,7 +4060,26 @@
     });
   }
 
-  function navigateBottomBar(navTarget) {
+  const BOTTOM_TAB_ORDER = ["library", "player", "downloads", "playlists", "settings"];
+
+  function activateTabPanelDom(tabId, swipeDir) {
+    document.querySelectorAll(".tab-panel").forEach((el) => {
+      const isTarget = el.id === `tab-${tabId}`;
+      el.style.transition = "";
+      el.style.transform = "";
+      el.classList.remove("swipe-from-right", "swipe-from-left");
+      el.classList.toggle("active", isTarget);
+      if (isTarget && swipeDir === "next") {
+        void el.offsetWidth;
+        el.classList.add("swipe-from-right");
+      } else if (isTarget && swipeDir === "prev") {
+        void el.offsetWidth;
+        el.classList.add("swipe-from-left");
+      }
+    });
+  }
+
+  function navigateBottomBar(navTarget, swipeDir) {
     haptic();
     setVolPopoverOpen(false);
     if (
@@ -3922,21 +4100,17 @@
       state.activeTab = navTarget;
     }
 
-    document.querySelectorAll(".tab-panel").forEach((el) => {
-      el.classList.toggle("active", el.id === `tab-${state.activeTab}`);
-    });
+    activateTabPanelDom(state.activeTab, swipeDir);
     updateBottomNavUi();
     updateMiniPlayerVisibility();
     renderActiveTabContent();
   }
 
-  function switchTab(tabId) {
+  function switchTab(tabId, swipeDir) {
     haptic();
     setVolPopoverOpen(false);
     state.activeTab = tabId;
-    document.querySelectorAll(".tab-panel").forEach((el) => {
-      el.classList.toggle("active", el.id === `tab-${tabId}`);
-    });
+    activateTabPanelDom(tabId, swipeDir);
     updateBottomNavUi();
     updateMiniPlayerVisibility();
     renderActiveTabContent();
@@ -5805,6 +5979,22 @@
   };
 
   window.onAndroidLyricsSearchResult = function (reqId, res) {
+    const cb = pendingOnlineCallbacks.get(reqId);
+    if (cb) {
+      pendingOnlineCallbacks.delete(reqId);
+      cb(res);
+    }
+  };
+
+  window.onAndroidCoverSearchResult = function (reqId, res) {
+    const cb = pendingOnlineCallbacks.get(reqId);
+    if (cb) {
+      pendingOnlineCallbacks.delete(reqId);
+      cb(res);
+    }
+  };
+
+  window.onAndroidCoverFetchResult = function (reqId, res) {
     const cb = pendingOnlineCallbacks.get(reqId);
     if (cb) {
       pendingOnlineCallbacks.delete(reqId);
@@ -10403,6 +10593,16 @@
             state.prefs.compactList ? "on" : ""
           }" id="toggle-compact-list"><span></span></button>
         </div>
+
+        <div class="toggle-row mt-12">
+          <div>
+            <div class="toggle-title">Перелистывание разделов свайпом</div>
+            <div class="toggle-sub">Горизонтальный жест влево и вправо переключает разделы внизу экрана</div>
+          </div>
+          <button type="button" class="switch-btn ${
+            state.prefs.swipeTabsEnabled !== false ? "on" : ""
+          }" id="toggle-swipe-tabs" aria-label="Перелистывание разделов свайпом"><span></span></button>
+        </div>
       </div>
 
       <div class="settings-card">
@@ -11098,6 +11298,18 @@
       savePrefs();
       window.SonoraThemeManager.apply(state.prefs);
       renderSettingsTab();
+    });
+
+    document.getElementById("toggle-swipe-tabs")?.addEventListener("click", () => {
+      haptic();
+      state.prefs.swipeTabsEnabled = state.prefs.swipeTabsEnabled === false;
+      savePrefs();
+      renderSettingsTab();
+      showToast(
+        state.prefs.swipeTabsEnabled
+          ? "✓ Перелистывание разделов свайпом включено"
+          : "Перелистывание разделов свайпом выключено"
+      );
     });
 
     document.getElementById("toggle-disc-spin-seek")?.addEventListener("click", () => {
@@ -12064,6 +12276,17 @@
   function closeModal() {
     state.activeModal = null;
     state.pendingEditCoverUrl = undefined;
+    state.pendingEditRawCoverUrl = undefined;
+    state.pendingEditDraft = null;
+    state.onlineCoverPicker = {
+      open: false,
+      query: "",
+      loading: false,
+      error: "",
+      items: [],
+      selectedId: "",
+      autoSearchedKey: ""
+    };
     state.contextGroupLabel = "";
     state.trackMenuFromPlayer = false;
     document.getElementById("center-modal-overlay")?.classList.remove("open");
@@ -12552,9 +12775,14 @@
               <span style="font-size:12px; color:var(--text-muted);">Масштаб</span>
               <input type="range" id="cover-crop-zoom" min="70" max="280" step="1" value="100" />
             </div>
-            <div style="display:flex; gap:8px; width:100%; justify-content:center;">
+            <div style="display:flex; gap:8px; width:100%; justify-content:center; flex-wrap:wrap;">
               <button class="pill-btn" type="button" id="btn-crop-fit-mode">Вписать целиком</button>
               <button class="pill-btn" type="button" id="btn-crop-repick">🖼 Другое фото</button>
+              ${
+                ctx.trackIds && ctx.trackIds.length > 0 && ctx.mode !== "videoExtract" && ctx.mode !== "playlist"
+                  ? `<button class="pill-btn" type="button" id="btn-crop-search-web">🌐 Из сети</button>`
+                  : ""
+              }
             </div>
           </div>
         </div>
@@ -12693,6 +12921,18 @@
             document.getElementById("cover-file-input")?.click();
           }
         });
+
+      document
+        .getElementById("btn-crop-search-web")
+        ?.addEventListener("click", () => {
+          haptic();
+          if (ctx.trackIds && ctx.trackIds.length > 0) {
+            state.contextTrackIds = ctx.trackIds.slice();
+          }
+          state.onlineCoverPicker.open = true;
+          state.coverPickContext = null;
+          openModal("editTracks");
+        });
     } else if (type === "editTracks") {
       const tracks = state.contextTrackIds.map((id) => findTrackById(id)).filter(Boolean);
       if (tracks.length === 0) {
@@ -12718,40 +12958,115 @@
       const canDownloadInit =
         !!(initArtUrl && initArtUrl !== "__none__") ||
         !!(window.SonoraAndroid && first.uri);
+      const draft = state.pendingEditDraft;
+      const initTitleVal =
+        draft && typeof draft.title === "string" ? draft.title : first.title;
+      const initArtistVal =
+        draft && typeof draft.artist === "string"
+          ? draft.artist
+          : isSingle
+          ? first.artist
+          : "";
+      const initAlbumVal =
+        draft && typeof draft.album === "string"
+          ? draft.album
+          : isSingle
+          ? first.album || ""
+          : "";
+
+      const buildPreviewInnerHtml = (artTrack, showCropBtn) => `
+        ${buildCoverMarkup(artTrack, true)}
+        ${
+          showCropBtn
+            ? `<button type="button" class="cover-edit-crop-fab" id="btn-edit-crop-current" title="Кадрировать обложку">✂ Кадр</button>`
+            : ""
+        }
+      `;
+
+      const computeDefaultCoverQuery = () => {
+        const liveTitle = (
+          document.getElementById("edit-inp-title")?.value ?? initTitleVal ?? ""
+        ).trim();
+        const liveArtist = (
+          document.getElementById("edit-inp-artist")?.value ?? initArtistVal ?? ""
+        ).trim();
+        const cleanArtist =
+          liveArtist &&
+          !/^(неизвестный исполнитель|unknown artist|<unknown>)$/i.test(liveArtist)
+            ? liveArtist
+            : "";
+        let cleanTitle = liveTitle;
+        if (!cleanTitle && first.fileName) {
+          cleanTitle = String(first.fileName)
+            .replace(/\.[^.]+$/, "")
+            .replace(/_/g, " ")
+            .trim();
+        }
+        if (cleanArtist && cleanTitle) {
+          if (cleanTitle.toLowerCase().startsWith(cleanArtist.toLowerCase() + " - ")) {
+            return cleanTitle;
+          }
+          return `${cleanArtist} - ${cleanTitle}`;
+        }
+        return cleanTitle || cleanArtist || (first.album || "").trim();
+      };
+
+      const ocp = state.onlineCoverPicker;
 
       card.innerHTML = `
         <div class="modal-title-row" style="flex-shrink:0; align-items:center;">
-          <button class="modal-close-x" id="edit-close" title="Закрыть">✕</button>
-          <span class="modal-heading" style="flex:1; text-align:center; font-size:15.5px;">${
+          <span class="modal-heading">${
             isSingle ? "Обложка и теги" : `Редактирование (${tracks.length} тр.)`
           }</span>
-          <button class="cover-confirm-check-btn" id="btn-save-track-edits-top" type="button" title="Сохранить (✓)" aria-label="Сохранить">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="20 6 9 17 4 12"/>
-            </svg>
-          </button>
+          <button class="modal-close-x" id="edit-close" title="Закрыть">✕</button>
         </div>
 
         <div class="modal-scroll-inner">
           <div class="cover-edit-row">
-            <div class="cover-edit-preview" id="edit-cover-preview-box" style="cursor:pointer;" title="Нажмите для выбора обложки">
-              ${buildCoverMarkup(previewTrackObj, true)}
+            <div class="cover-edit-preview" id="edit-cover-preview-box" title="Нажмите для выбора из галереи">
+              ${buildPreviewInnerHtml(previewTrackObj, !!state.pendingEditRawCoverUrl)}
             </div>
             <div class="cover-edit-actions">
               <button class="pill-btn accent" id="btn-pick-cover" type="button">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
-                <span>Выбрать обложку</span>
+                <span>Из галереи</span>
               </button>
-              <button class="pill-btn" id="btn-clear-cover" type="button">
-                <span>Сбросить обложку</span>
+              <button class="pill-btn cover-web-btn ${
+                ocp.open ? "active" : ""
+              }" id="btn-online-cover" type="button">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.2" y2="16.2"/></svg>
+                <span>Найти в сети</span>
               </button>
-              <button class="pill-btn cover-dl-btn ${
-                canDownloadInit ? "" : "is-disabled"
-              }" id="btn-download-cover" type="button">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                <span>Скачать обложку</span>
-              </button>
+              <div class="cover-edit-sub-row">
+                <button class="pill-btn cover-dl-btn ${
+                  canDownloadInit ? "" : "is-disabled"
+                }" id="btn-download-cover" type="button">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  <span>Скачать</span>
+                </button>
+                <button class="pill-btn" id="btn-clear-cover" type="button">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/></svg>
+                  <span>Сбросить</span>
+                </button>
+              </div>
             </div>
+          </div>
+
+          <div id="edit-online-cover-panel" class="online-cover-panel" style="display:${
+            ocp.open ? "block" : "none"
+          };">
+            <div class="online-cover-search-row">
+              <input
+                type="search"
+                id="edit-cover-search-inp"
+                class="full-text-input"
+                autocomplete="off"
+                placeholder="Исполнитель — трек или ссылка..."
+                value="${escapeHtml(ocp.query || "")}"
+              />
+              <button type="button" class="pill-btn accent" id="btn-edit-cover-search-go">Найти</button>
+            </div>
+            <div id="edit-online-cover-results"></div>
           </div>
 
           ${
@@ -12760,7 +13075,7 @@
             <div class="form-field">
               <label>Название трека</label>
               <input type="text" id="edit-inp-title" class="full-text-input" value="${escapeHtml(
-                first.title
+                initTitleVal
               )}" />
             </div>
           `
@@ -12771,16 +13086,16 @@
             <label>${
               isSingle ? "Исполнитель" : "Общий исполнитель (пусто — не менять)"
             }</label>
-            <input type="text" id="edit-inp-artist" class="full-text-input" value="${
-              isSingle ? escapeHtml(first.artist) : ""
-            }" placeholder="${isSingle ? "" : "Не изменять"}" />
+            <input type="text" id="edit-inp-artist" class="full-text-input" value="${escapeHtml(
+              initArtistVal
+            )}" placeholder="${isSingle ? "" : "Не изменять"}" />
           </div>
 
           <div class="form-field">
             <label>${isSingle ? "Альбом" : "Общий альбом (пусто — не менять)"}</label>
-            <input type="text" id="edit-inp-album" class="full-text-input" value="${
-              isSingle ? escapeHtml(first.album || "") : ""
-            }" placeholder="${isSingle ? "" : "Не изменять"}" />
+            <input type="text" id="edit-inp-album" class="full-text-input" value="${escapeHtml(
+              initAlbumVal
+            )}" placeholder="${isSingle ? "" : "Не изменять"}" />
           </div>
         </div>
 
@@ -12789,6 +13104,189 @@
           <button class="primary-wide-btn" id="btn-save-track-edits" type="button">✓ Сохранить изменения</button>
         </div>
       `;
+
+      const captureEditDraft = () => {
+        state.pendingEditDraft = {
+          title: document.getElementById("edit-inp-title")?.value ?? initTitleVal,
+          artist: document.getElementById("edit-inp-artist")?.value ?? initArtistVal,
+          album: document.getElementById("edit-inp-album")?.value ?? initAlbumVal
+        };
+      };
+
+      const bindCropFab = () => {
+        document.getElementById("btn-edit-crop-current")?.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (!state.pendingEditRawCoverUrl) return;
+          haptic();
+          captureEditDraft();
+          state.coverPickContext = {
+            mode: "editForm",
+            trackIds: tracks.map((t) => t.id),
+            playlistId: null,
+            rawDataUrl: state.pendingEditRawCoverUrl
+          };
+          openModal("coverCropConfirm");
+        });
+      };
+      bindCropFab();
+
+      const refreshEditPreviewBox = () => {
+        const prevBox = document.getElementById("edit-cover-preview-box");
+        const effArt = getEffectiveEditArtUrl();
+        if (prevBox) {
+          prevBox.innerHTML = buildPreviewInnerHtml(
+            Object.assign({}, first, { artUrl: effArt }),
+            !!state.pendingEditRawCoverUrl && state.pendingEditCoverUrl !== "__reset__"
+          );
+          bindCropFab();
+        }
+        const dlBtn = document.getElementById("btn-download-cover");
+        if (dlBtn) {
+          const canDl =
+            !!(effArt && effArt !== "__none__") ||
+            !!(window.SonoraAndroid && first.uri && state.pendingEditCoverUrl !== "__reset__");
+          dlBtn.classList.toggle("is-disabled", !canDl);
+        }
+      };
+
+      const renderOnlineCoverGrid = () => {
+        const hostEl = document.getElementById("edit-online-cover-results");
+        if (!hostEl) return;
+        const en = isAppEnglish();
+        if (ocp.loading) {
+          hostEl.innerHTML = `<div class="online-cover-status">${
+            en
+              ? "⏳ Searching HD covers across iTunes, Deezer, YT Music & SoundCloud..."
+              : "⏳ Ищем HD-обложки в iTunes, Deezer, YT Music, SoundCloud и Bandcamp..."
+          }</div>`;
+          return;
+        }
+        if (ocp.error) {
+          hostEl.innerHTML = `<div class="online-cover-status">${escapeHtml(
+            en && window.SonoraI18n ? window.SonoraI18n.t(ocp.error) : ocp.error
+          )}</div>`;
+          return;
+        }
+        if (!Array.isArray(ocp.items) || ocp.items.length === 0) {
+          hostEl.innerHTML = `<div class="online-cover-status">${
+            ocp.autoSearchedKey
+              ? en
+                ? "No covers found — try refining artist or track title above"
+                : "Обложки не найдены — уточните запрос или вставьте прямую HTTPS-ссылку"
+              : en
+              ? "Enter track or artist name to search covers online"
+              : "Введите название трека или исполнителя для поиска обложек"
+          }</div>`;
+          return;
+        }
+
+        hostEl.innerHTML = `
+          <div class="online-cover-grid">
+            ${ocp.items
+              .map((it, idx) => {
+                const isSel = ocp.selectedId && ocp.selectedId === it.id;
+                const cap = [it.artist, it.title].filter(Boolean).join(" — ") || it.source || "";
+                return `
+                  <button
+                    type="button"
+                    class="online-cover-tile ${isSel ? "selected" : ""}"
+                    data-oc-idx="${idx}"
+                    title="${escapeHtml(cap)}"
+                  >
+                    <img src="${escapeHtml(
+                      it.thumbUrl || it.artUrl
+                    )}" loading="lazy" decoding="async" alt="" onerror="this.closest('.online-cover-tile').style.display='none'" />
+                    <span class="oc-source-badge">${escapeHtml(it.source || "HD")}</span>
+                    <span class="oc-picked-check">✓</span>
+                    <span class="oc-caption">${escapeHtml(it.title || it.artist || "")}</span>
+                  </button>
+                `;
+              })
+              .join("")}
+          </div>
+        `;
+
+        hostEl.querySelectorAll(".online-cover-tile[data-oc-idx]").forEach((tile) => {
+          tile.addEventListener("click", async () => {
+            const idx = parseInt(tile.dataset.ocIdx, 10);
+            const item = ocp.items[idx];
+            if (!item || !item.artUrl || tile.classList.contains("loading")) return;
+            haptic();
+            tile.classList.add("loading");
+            const fetched = await requestOnlineCoverDataUrl(item.artUrl);
+            tile.classList.remove("loading");
+            if (!fetched || !fetched.ok || !(fetched.squareDataUrl || fetched.rawDataUrl)) {
+              showToast(
+                (fetched && fetched.error) ||
+                  (isAppEnglish() ? "Failed to load cover image" : "Не удалось загрузить эту обложку")
+              );
+              return;
+            }
+            state.pendingEditCoverUrl = fetched.squareDataUrl || fetched.rawDataUrl;
+            state.pendingEditRawCoverUrl = fetched.rawDataUrl || fetched.squareDataUrl;
+            ocp.selectedId = item.id;
+            hostEl.querySelectorAll(".online-cover-tile").forEach((b) => {
+              b.classList.toggle("selected", b === tile);
+            });
+            refreshEditPreviewBox();
+            showToast(
+              isAppEnglish()
+                ? "✓ Cover selected — tap Save Changes below"
+                : "✓ Обложка выбрана — нажмите «Сохранить изменения»"
+            );
+          });
+        });
+      };
+
+      const executeOnlineCoverSearch = async (rawQ) => {
+        const q = String(rawQ || "").trim();
+        if (!q) {
+          showToast(
+            isAppEnglish()
+              ? "Enter track or artist name"
+              : "Введите название трека или исполнителя"
+          );
+          return;
+        }
+        if (!checkAppOnline()) {
+          ocp.error = isAppEnglish()
+            ? "No internet connection"
+            : "Нет подключения к интернету";
+          ocp.loading = false;
+          renderOnlineCoverGrid();
+          showToast(ocp.error);
+          return;
+        }
+        ocp.query = q;
+        ocp.loading = true;
+        ocp.error = "";
+        ocp.autoSearchedKey = `${first.id}|${q}`;
+        renderOnlineCoverGrid();
+
+        const res = await requestOnlineCoverSearch(q);
+        if (state.activeModal !== "editTracks") return;
+        ocp.loading = false;
+        if (res && res.ok && Array.isArray(res.items)) {
+          ocp.items = res.items;
+          ocp.error = "";
+        } else {
+          ocp.items = [];
+          ocp.error = (res && res.error) || "Обложки не найдены";
+        }
+        renderOnlineCoverGrid();
+      };
+
+      if (ocp.open) {
+        if (!ocp.query) {
+          ocp.query = computeDefaultCoverQuery();
+          const inpEl = document.getElementById("edit-cover-search-inp");
+          if (inpEl) inpEl.value = ocp.query;
+        }
+        renderOnlineCoverGrid();
+        if (ocp.query && ocp.autoSearchedKey !== `${first.id}|${ocp.query}` && !ocp.loading) {
+          executeOnlineCoverSearch(ocp.query);
+        }
+      }
 
       const commitSave = () => {
         haptic();
@@ -12848,11 +13346,9 @@
       document
         .getElementById("btn-save-track-edits")
         ?.addEventListener("click", commitSave);
-      document
-        .getElementById("btn-save-track-edits-top")
-        ?.addEventListener("click", commitSave);
 
       const startCoverPickFromEdit = () => {
+        captureEditDraft();
         triggerCoverPickForTracks(
           tracks.map((t) => t.id),
           "editForm"
@@ -12865,21 +13361,56 @@
         .getElementById("edit-cover-preview-box")
         ?.addEventListener("click", startCoverPickFromEdit);
 
+      document
+        .getElementById("btn-online-cover")
+        ?.addEventListener("click", () => {
+          haptic();
+          ocp.open = !ocp.open;
+          const panel = document.getElementById("edit-online-cover-panel");
+          const btn = document.getElementById("btn-online-cover");
+          if (btn) btn.classList.toggle("active", ocp.open);
+          if (panel) panel.style.display = ocp.open ? "block" : "none";
+          if (ocp.open) {
+            const inp = document.getElementById("edit-cover-search-inp");
+            const suggested = computeDefaultCoverQuery();
+            if (inp && !inp.value.trim() && suggested) {
+              inp.value = suggested;
+              ocp.query = suggested;
+            }
+            const qNow = (inp ? inp.value : ocp.query || "").trim();
+            renderOnlineCoverGrid();
+            if (qNow && (ocp.items.length === 0 || ocp.autoSearchedKey !== `${first.id}|${qNow}`)) {
+              executeOnlineCoverSearch(qNow);
+            }
+          }
+        });
+
+      document
+        .getElementById("btn-edit-cover-search-go")
+        ?.addEventListener("click", () => {
+          haptic();
+          const inp = document.getElementById("edit-cover-search-inp");
+          executeOnlineCoverSearch(inp ? inp.value : "");
+        });
+
+      document
+        .getElementById("edit-cover-search-inp")
+        ?.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter") {
+            ev.preventDefault();
+            haptic();
+            executeOnlineCoverSearch(ev.currentTarget.value);
+          }
+        });
+
       document.getElementById("btn-clear-cover")?.addEventListener("click", () => {
         haptic();
         state.pendingEditCoverUrl = "__reset__";
-        const prevBox = document.getElementById("edit-cover-preview-box");
-        if (prevBox) {
-          prevBox.innerHTML = buildCoverMarkup(rawOrig, true);
-        }
-        const dlBtn = document.getElementById("btn-download-cover");
-        if (dlBtn) {
-          const stillCanDl =
-            !!(rawOrig.artUrl && rawOrig.artUrl !== "__none__") ||
-            !!(window.SonoraAndroid && rawOrig.uri);
-          dlBtn.classList.toggle("is-disabled", !stillCanDl);
-        }
-        showToast("Сброшено — нажмите ✓ для сохранения");
+        state.pendingEditRawCoverUrl = undefined;
+        ocp.selectedId = "";
+        refreshEditPreviewBox();
+        if (ocp.open) renderOnlineCoverGrid();
+        showToast("Обложка сброшена — нажмите «Сохранить изменения»");
       });
 
       document
@@ -14302,7 +14833,7 @@
         );
       });
     } else if (type === "aboutUs") {
-      const appVer = window.SONORA_APP_VERSION || "1.9.51";
+      const appVer = window.SONORA_APP_VERSION || "1.9.52";
       const buildNum =
         window.SONORA_REAL_BUILD_COUNT ||
         (Array.isArray(window.SONORA_CHANGELOG) ? window.SONORA_CHANGELOG.length : 64);
@@ -15831,6 +16362,175 @@
         }
         switchTab("player");
       });
+    }
+
+    // Horizontal touch swipe navigation between bottom sections (enabled by default in state.prefs.swipeTabsEnabled)
+    const tabsViewportEl = document.getElementById("tabs-viewport");
+    if (tabsViewportEl) {
+      let swActive = false;
+      let swStartX = 0;
+      let swStartY = 0;
+      let swDx = 0;
+      let swDy = 0;
+      let swStartTime = 0;
+      let swAxis = null;
+      let swTrackedPanel = null;
+      let swSwallowClickUntil = 0;
+
+      const isInsideHorizontalInteractiveArea = (target) => {
+        if (!target || typeof target.closest !== "function") return true;
+        if (
+          target.closest(
+            'input, textarea, select, [contenteditable="true"], #player-seek-track, #dl-preview-slider, #mini-player, #bottom-nav, #np-volume-popover'
+          )
+        ) {
+          return true;
+        }
+        if (target.closest("#player-art-stage")) {
+          const covStyle =
+            state.prefs.coverStyle === "circle" ? "cd" : state.prefs.coverStyle;
+          if (
+            !state.playerLyricsOpen &&
+            state.prefs.discSpinSeek &&
+            (covStyle === "vinyl" || covStyle === "cd")
+          ) {
+            return true;
+          }
+        }
+        let el = target instanceof Element ? target : target.parentElement;
+        while (el && el !== tabsViewportEl && el !== document.body) {
+          if (el.scrollWidth > el.clientWidth + 6) {
+            const ox = window.getComputedStyle(el).overflowX;
+            if (ox === "auto" || ox === "scroll") {
+              return true;
+            }
+          }
+          el = el.parentElement;
+        }
+        return false;
+      };
+
+      const resetTrackedPanelTransform = () => {
+        if (swTrackedPanel) {
+          swTrackedPanel.style.transition = "";
+          swTrackedPanel.style.transform = "";
+          swTrackedPanel = null;
+        }
+      };
+
+      tabsViewportEl.addEventListener(
+        "touchstart",
+        (e) => {
+          if (state.prefs.swipeTabsEnabled === false) return;
+          if (!e.touches || e.touches.length !== 1) {
+            swActive = false;
+            resetTrackedPanelTransform();
+            return;
+          }
+          if (state.activeModal || state.volPopoverOpen) return;
+          const t = e.touches[0];
+          const vw = window.innerWidth || document.documentElement.clientWidth || 360;
+          // Respect Android system edge back-gestures
+          if (t.clientX < 22 || t.clientX > vw - 22) return;
+          if (isInsideHorizontalInteractiveArea(e.target)) return;
+
+          swActive = true;
+          swStartX = t.clientX;
+          swStartY = t.clientY;
+          swDx = 0;
+          swDy = 0;
+          swStartTime = Date.now();
+          swAxis = null;
+          swTrackedPanel = document.getElementById(`tab-${state.activeTab}`);
+        },
+        { passive: true }
+      );
+
+      tabsViewportEl.addEventListener(
+        "touchmove",
+        (e) => {
+          if (!swActive || !e.touches || e.touches.length !== 1) return;
+          if (state.prefs.swipeTabsEnabled === false || state.activeModal) {
+            swActive = false;
+            resetTrackedPanelTransform();
+            return;
+          }
+          const t = e.touches[0];
+          swDx = t.clientX - swStartX;
+          swDy = t.clientY - swStartY;
+
+          if (!swAxis) {
+            if (Math.hypot(swDx, swDy) < 12) return;
+            swAxis = Math.abs(swDx) > Math.abs(swDy) * 1.35 ? "x" : "y";
+          }
+
+          if (swAxis === "x" && swTrackedPanel) {
+            const curIdx = BOTTOM_TAB_ORDER.indexOf(state.activeTab);
+            const hasNeighbor =
+              swDx < 0
+                ? curIdx >= 0 && curIdx < BOTTOM_TAB_ORDER.length - 1
+                : curIdx > 0;
+            const damp = hasNeighbor ? 0.25 : 0.07;
+            const tx = Math.max(-52, Math.min(52, swDx * damp));
+            swTrackedPanel.style.transition = "none";
+            swTrackedPanel.style.transform = `translate3d(${tx.toFixed(1)}px, 0, 0)`;
+          }
+        },
+        { passive: true }
+      );
+
+      const finishTabSwipe = () => {
+        if (!swActive) return;
+        const axis = swAxis;
+        const dx = swDx;
+        const dt = Math.max(1, Date.now() - swStartTime);
+        swActive = false;
+        swAxis = null;
+        resetTrackedPanelTransform();
+
+        if (axis !== "x" || state.prefs.swipeTabsEnabled === false || state.activeModal) {
+          return;
+        }
+        const absDx = Math.abs(dx);
+        const vel = absDx / dt;
+        if (absDx < 54 && !(absDx >= 32 && vel >= 0.38)) {
+          return;
+        }
+
+        const curIdx = BOTTOM_TAB_ORDER.indexOf(state.activeTab);
+        if (curIdx < 0) return;
+
+        if (dx < 0 && curIdx < BOTTOM_TAB_ORDER.length - 1) {
+          swSwallowClickUntil = Date.now() + 280;
+          navigateBottomBar(BOTTOM_TAB_ORDER[curIdx + 1], "next");
+        } else if (dx > 0 && curIdx > 0) {
+          swSwallowClickUntil = Date.now() + 280;
+          navigateBottomBar(BOTTOM_TAB_ORDER[curIdx - 1], "prev");
+        }
+      };
+
+      tabsViewportEl.addEventListener("touchend", finishTabSwipe, { passive: true });
+      tabsViewportEl.addEventListener(
+        "touchcancel",
+        () => {
+          swActive = false;
+          swAxis = null;
+          resetTrackedPanelTransform();
+        },
+        { passive: true }
+      );
+
+      tabsViewportEl.addEventListener(
+        "click",
+        (e) => {
+          if (Date.now() < swSwallowClickUntil) {
+            e.preventDefault();
+            e.stopPropagation();
+            swSwallowClickUntil = 0;
+          }
+        },
+        true
+      );
     }
 
     // Queue Header Bar, Search, Two-Way Sort, Library Tabs

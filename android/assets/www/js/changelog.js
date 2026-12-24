@@ -2,18 +2,54 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "1.9.51";
-window.SONORA_BUILD_NUMBER = 241;
-window.SONORA_REAL_BUILD_COUNT = 72;
-window.SONORA_RELEASE_DATE = "21.12.2026";
+window.SONORA_APP_VERSION = "1.9.52";
+window.SONORA_BUILD_NUMBER = 242;
+window.SONORA_REAL_BUILD_COUNT = 73;
+window.SONORA_RELEASE_DATE = "24.12.2026";
 
 window.SONORA_CHANGELOG = [
+  {
+    version: "1.9.52",
+    code: 242,
+    date: "24 декабря 2026",
+    tag: "Актуальный релиз",
+    tagType: "current",
+    title: "Онлайн-поиск обложек треков, чистое окно тегов и перелистывание разделов свайпом",
+    titleEn: "Online Track Cover Search, Clean Tags Modal & Swipe Section Navigation",
+    summary:
+      "В окне «Обложка и теги» добавлен мгновенный поиск HD-обложек из интернета по 6 музыкальным базам и по прямой ссылке, убрана дублирующая зелёная галочка сверху и повторы слова «обложку» на кнопках, а также включено по умолчанию плавное перелистывание между разделами приложения свайпом.",
+    summaryEn:
+      "Added instant multi-source HD online cover search (iTunes HD, Deezer HD, YT Music, SoundCloud, Bandcamp, Hitmotop & direct URLs) inside Cover & Tags, cleaned up repetitive cover button labels and removed the duplicate top checkmark button, and added default-enabled horizontal swipe navigation between sections.",
+    changes: [
+      {
+        type: "new",
+        label: "Поиск обложки и иконки трека в интернете («Найти в сети»)",
+        text: "Прямо в окне «Обложка и теги» (а также из редактора обрезки) можно в один тап найти квадратные HD-обложки по исполнителю и названию из iTunes HD (600×600), Deezer HD (1000×1000), YT Music, SoundCloud, Bandcamp, Hitmotop или вставить прямую HTTPS-ссылку с возможностью ручного кадрирования.",
+        labelEn: "Multi-Source Online Track Cover & Icon Search ('Search Web')",
+        textEn: "Search square HD covers directly inside Cover & Tags across iTunes HD (600×600), Deezer HD (1000×1000), YT Music, SoundCloud, Bandcamp, Hitmotop, or direct HTTPS image URLs with optional square crop."
+      },
+      {
+        type: "ui",
+        label: "Лаконичные кнопки без повторов и чистая шапка «Обложка и теги»",
+        text: "Убрана лишняя круглая зелёная галочка в правом верхнем углу окна «Обложка и теги» (внизу уже есть «✓ Сохранить изменения»), а перегруженные надписи заменены на аккуратные кнопки «Из галереи», «Найти в сети», «Скачать» и «Сбросить».",
+        labelEn: "Clean Cover & Tags Header and Concise Action Buttons",
+        textEn: "Removed the redundant top-right green checkmark circle in Cover & Tags and replaced repetitive button labels with clean 'From Gallery', 'Search Web', 'Download', and 'Reset' actions."
+      },
+      {
+        type: "new",
+        label: "Перелистывание между разделами свайпом (включено по умолчанию)",
+        text: "Горизонтальный жест пальцем влево и вправо плавно переключает нижние разделы («Медиатека ↔ Плеер ↔ Скачать ↔ Плейлисты ↔ Настройки»), не мешая ползункам, винилу/CD и горизонтальным лентам. Опцию можно переключить в «Настройки → Темы».",
+        labelEn: "Horizontal Swipe Navigation Between Sections (Enabled by Default)",
+        textEn: "Swipe left or right across any section to smoothly switch bottom navigation tabs without interfering with sliders, turntable scrubbers, or horizontal chip strips; configurable in Settings → Themes."
+      }
+    ]
+  },
   {
     version: "1.9.51",
     code: 241,
     date: "21 декабря 2026",
-    tag: "Актуальный релиз",
-    tagType: "current",
+    tag: "Улучшение",
+    tagType: "improve",
     title: "Устранение обрывов концовки треков (полная доигровка аудио-буфера и PCM-тракт)",
     titleEn: "Eliminated End-of-Track Cutoffs (Full Audio/Bluetooth Tail Drain & Clean PCM Path)",
     summary:
