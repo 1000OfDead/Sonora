@@ -1,4 +1,4 @@
-package com.sonora.player;
+package com.sonora.rust;
 
 import org.json.JSONException;
 import org.json.JSONObject;

@@ -1,4 +1,4 @@
-package com.sonora.player;
+package com.sonora.rust;
 
 import android.Manifest;
 import android.app.Notification;
@@ -82,14 +82,14 @@ public class MusicService extends MediaBrowserService {
         return activeInstance;
     }
 
-    public static final String ACTION_TOGGLE = "com.sonora.player.ACTION_TOGGLE";
-    public static final String ACTION_NEXT = "com.sonora.player.ACTION_NEXT";
-    public static final String ACTION_PREV = "com.sonora.player.ACTION_PREV";
-    public static final String ACTION_NOTIF_FAV = "com.sonora.player.ACTION_NOTIF_FAV";
-    public static final String ACTION_NOTIF_SHUFFLE = "com.sonora.player.ACTION_NOTIF_SHUFFLE";
-    public static final String ACTION_NOTIF_REPEAT = "com.sonora.player.ACTION_NOTIF_REPEAT";
-    public static final String ACTION_EXIT_APP = "com.sonora.player.ACTION_EXIT_APP";
-    public static final String ACTION_MEDIA_BUTTON_WAKE = "com.sonora.player.ACTION_MEDIA_BUTTON_WAKE";
+    public static final String ACTION_TOGGLE = "com.sonora.rust.ACTION_TOGGLE";
+    public static final String ACTION_NEXT = "com.sonora.rust.ACTION_NEXT";
+    public static final String ACTION_PREV = "com.sonora.rust.ACTION_PREV";
+    public static final String ACTION_NOTIF_FAV = "com.sonora.rust.ACTION_NOTIF_FAV";
+    public static final String ACTION_NOTIF_SHUFFLE = "com.sonora.rust.ACTION_NOTIF_SHUFFLE";
+    public static final String ACTION_NOTIF_REPEAT = "com.sonora.rust.ACTION_NOTIF_REPEAT";
+    public static final String ACTION_EXIT_APP = "com.sonora.rust.ACTION_EXIT_APP";
+    public static final String ACTION_MEDIA_BUTTON_WAKE = "com.sonora.rust.ACTION_MEDIA_BUTTON_WAKE";
 
     private static final String CHANNEL_ID = "sonora_playback_channel";
     private static final int NOTIF_ID = 2026;
@@ -107,7 +107,7 @@ public class MusicService extends MediaBrowserService {
     private final IBinder binder = new LocalBinder();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    private MediaPlayer mediaPlayer;
+    private HybridRustPlayer mediaPlayer;
     private int sharedAudioSessionId = 0;
     private Equalizer equalizer;
     private BassBoost bassBoost;
@@ -142,8 +142,12 @@ public class MusicService extends MediaBrowserService {
     private PowerManager.WakeLock gapWakeLock = null;
 
     private boolean eqEnabled = false;
-    private final int[] eqBandsPercent = new int[]{0, 0, 0, 0, 0};
+    private int[] eqBandsPercent = new int[]{0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     private int bassBoostPercent = 0;
+    private float preampDb = 0.0f;
+    private int stereoWidthPercent = 100;
+    private int crossfeedPercent = 0;
+    private boolean limiterEnabled = true;
 
     private long sleepDeadlineMs = 0L;
     private boolean stopAtTrackEnd = false;
@@ -1070,7 +1074,7 @@ public class MusicService extends MediaBrowserService {
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && intent.getAction() != null) {
             String act = intent.getAction();
-            if (act.startsWith("com.sonora.player.WIDGET_")) {
+            if (act.startsWith("com.sonora.rust.WIDGET_")) {
                 handleWidgetCommandFromStart(act);
                 return START_STICKY;
             }
@@ -1361,7 +1365,7 @@ public class MusicService extends MediaBrowserService {
         } catch (Throwable ignored) {}
     }
 
-    private void performAccurateSeek(MediaPlayer mp, long targetMs) {
+    private void performAccurateSeek(HybridRustPlayer mp, long targetMs) {
         if (mp == null) return;
         long safeTarget = Math.max(0L, targetMs);
         pendingSeekTargetMs = safeTarget;
@@ -1378,7 +1382,7 @@ public class MusicService extends MediaBrowserService {
         } catch (Throwable ignored) {}
     }
 
-    private void prepareDataSourceWithSeekRepair(MediaPlayer mp, String uriStr) throws Exception {
+    private void prepareDataSourceWithSeekRepair(HybridRustPlayer mp, String uriStr) throws Exception {
         if (uriStr == null || uriStr.isEmpty()) return;
         if (uriStr.startsWith("asset:///")) {
             cleanupSeekableCacheFile();
@@ -1390,6 +1394,7 @@ public class MusicService extends MediaBrowserService {
         }
 
         Uri parsedUri = Uri.parse(uriStr);
+        mp.setFallbackUri(getApplicationContext(), parsedUri);
         File seekCache = new File(getCacheDir(), "sonora_seekable_active.m4a");
         if (uriStr.equals(activeSeekableSourceUri) && seekCache.exists() && seekCache.length() > 512L) {
             try (FileInputStream fis = new FileInputStream(seekCache)) {
@@ -1469,7 +1474,7 @@ public class MusicService extends MediaBrowserService {
         desiredPlayingSinceElapsedMs = autoPlay ? SystemClock.elapsedRealtime() : 0L;
 
         try {
-            mediaPlayer = new MediaPlayer();
+            mediaPlayer = new HybridRustPlayer();
             mediaPlayer.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
             mediaPlayer.setAudioAttributes(new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -1632,26 +1637,43 @@ public class MusicService extends MediaBrowserService {
     }
 
     private void applyAudioEffects() {
+        // 1. Configure Native Rust Zero-Alloc Studio DSP (10-band Parametric EQ + Exciter + Widener + Crossfeed + Limiter)
+        RustCore.configureDspSafe(
+                eqEnabled,
+                eqBandsPercent,
+                preampDb,
+                bassBoostPercent,
+                stereoWidthPercent,
+                crossfeedPercent,
+                limiterEnabled
+        );
+
+        boolean rustActive = mediaPlayer != null && mediaPlayer.isUsingRustEngine();
         try {
             if (equalizer != null) {
-                equalizer.setEnabled(eqEnabled);
-                short bands = equalizer.getNumberOfBands();
-                short[] range = equalizer.getBandLevelRange();
-                if (range != null && range.length == 2) {
-                    int minMb = range[0];
-                    int maxMb = range[1];
-                    int count = Math.min(bands, eqBandsPercent.length);
-                    for (short b = 0; b < count; b++) {
-                        int pct = Math.max(-100, Math.min(100, eqBandsPercent[b]));
-                        short level = (pct >= 0)
-                                ? (short) ((pct / 100.0f) * maxMb)
-                                : (short) ((-pct / 100.0f) * minMb);
-                        equalizer.setBandLevel(b, level);
+                if (rustActive) {
+                    equalizer.setEnabled(false);
+                } else {
+                    equalizer.setEnabled(eqEnabled);
+                    short bands = equalizer.getNumberOfBands();
+                    short[] range = equalizer.getBandLevelRange();
+                    if (range != null && range.length == 2) {
+                        int minMb = range[0];
+                        int maxMb = range[1];
+                        int count = Math.min(bands, eqBandsPercent.length);
+                        for (short b = 0; b < count; b++) {
+                            int srcIdx = eqBandsPercent.length >= 10 ? Math.min(9, b * 2) : b;
+                            int pct = Math.max(-100, Math.min(100, eqBandsPercent[srcIdx]));
+                            short level = (pct >= 0)
+                                    ? (short) ((pct / 100.0f) * maxMb)
+                                    : (short) ((-pct / 100.0f) * minMb);
+                            equalizer.setBandLevel(b, level);
+                        }
                     }
                 }
             }
             if (bassBoost != null) {
-                boolean bbOn = eqEnabled && bassBoostPercent > 0;
+                boolean bbOn = !rustActive && eqEnabled && bassBoostPercent > 0;
                 bassBoost.setEnabled(bbOn);
                 if (bbOn && bassBoost.getStrengthSupported()) {
                     short strength = (short) Math.max(0, Math.min(1000, bassBoostPercent * 10));
@@ -1852,12 +1874,31 @@ public class MusicService extends MediaBrowserService {
 
     public synchronized void setEqualizerSettings(boolean enabled, int[] bandsPct, int bassPct) {
         this.eqEnabled = enabled;
-        if (bandsPct != null) {
-            for (int i = 0; i < Math.min(eqBandsPercent.length, bandsPct.length); i++) {
-                eqBandsPercent[i] = bandsPct[i];
-            }
+        if (bandsPct != null && bandsPct.length > 0) {
+            this.eqBandsPercent = bandsPct.clone();
         }
         this.bassBoostPercent = bassPct;
+        applyAudioEffects();
+    }
+
+    public synchronized void setRustStudioDspSettings(
+            boolean enabled,
+            int[] bandsPct,
+            float preampDbVal,
+            int bassPct,
+            int stereoWidthPct,
+            int crossfeedPct,
+            boolean limiterOn
+    ) {
+        this.eqEnabled = enabled;
+        if (bandsPct != null && bandsPct.length > 0) {
+            this.eqBandsPercent = bandsPct.clone();
+        }
+        this.preampDb = Math.max(-12.0f, Math.min(12.0f, preampDbVal));
+        this.bassBoostPercent = Math.max(0, Math.min(100, bassPct));
+        this.stereoWidthPercent = Math.max(40, Math.min(200, stereoWidthPct));
+        this.crossfeedPercent = Math.max(0, Math.min(100, crossfeedPct));
+        this.limiterEnabled = limiterOn;
         applyAudioEffects();
     }
 

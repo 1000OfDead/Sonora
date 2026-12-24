@@ -1,4 +1,4 @@
-package com.sonora.player;
+package com.sonora.rust;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
@@ -18,7 +18,7 @@ import java.io.FileNotFoundException;
  */
 public class UpdateFileProvider extends ContentProvider {
 
-    public static final String AUTHORITY = "com.sonora.player.updateprovider";
+    public static final String AUTHORITY = "com.sonora.rust.updateprovider";
     private static final String APK_MIME = "application/vnd.android.package-archive";
 
     public static Uri buildUriForApk(File apkFile) {
