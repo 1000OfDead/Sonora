@@ -160,9 +160,9 @@ public class AppUpdateManager {
     public String getInstalledVersionName() {
         try {
             PackageInfo pi = appContext.getPackageManager().getPackageInfo(appContext.getPackageName(), 0);
-            return pi.versionName != null ? pi.versionName : "1.9.55";
+            return pi.versionName != null ? pi.versionName : "1.9.56";
         } catch (Exception e) {
-            return "1.9.55";
+            return "1.9.56";
         }
     }
 

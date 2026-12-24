@@ -16,9 +16,9 @@ const crypto = require("crypto");
 
 const PORT = Number(process.env.PORT || 3000);
 const WWW_ROOT = path.join(__dirname, "android", "assets", "www");
-const APK_PATH = fs.existsSync("/home/user/Sonora-v1.9.55.apk")
-  ? "/home/user/Sonora-v1.9.55.apk"
-  : path.join(__dirname, "dist", "Sonora-v1.9.55.apk");
+const APK_PATH = fs.existsSync("/home/user/Sonora-v1.9.56.apk")
+  ? "/home/user/Sonora-v1.9.56.apk"
+  : path.join(__dirname, "dist", "Sonora-v1.9.56.apk");
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -3315,19 +3315,18 @@ const server = http.createServer(async (req, res) => {
       sha256 = crypto.createHash("sha256").update(buf).digest("hex");
     }
     const manifest = {
-      versionName: "1.9.55",
-      versionCode: 245,
-      realBuildCount: 76,
-      title: "Точное удержание и вращение CD/винила без свайпа вкладок и квадратного артефакта",
-      summary: "Зона обложки полностью исключена из горизонтального свайпа между разделами, удержание пальца на CD или виниле мгновенно и намертво останавливает диск без проскальзывания, а при вращении устранён прямоугольный артефакт вокруг и в центре диска.",
+      versionName: "1.9.56",
+      versionCode: 246,
+      realBuildCount: 77,
+      title: "Защита от случайного быстрого касания диска и просмотр простой обложки по нажатию",
+      summary: "Быстрое случайное касание CD или винила больше не прерывает воспроизведение и не дёргает вращение диска, а одиночное нажатие на обычную обложку в плеере открывает её в полноразмерном окне просмотра.",
       notes: [
-        "Касания и жесты внутри зоны обложки плеера больше не запускают свайп между нижними разделами",
-        "При удержании пальца на CD или виниле диск фиксируется намертво и не уезжает дальше",
-        "Устранён квадратный контур/фон при вращении CD и винила (маска closest-side, clip-path: circle(50%) и неподвижная круглая тень)"
+        "Отсутствие остановки и микропаузы при быстром случайном касании CD или винила (захват только при удержании или начале прокрутки)",
+        "Полноразмерный показ простой обложки по одиночному нажатию в плеере с разрешением кадра и сохранением в Галерею"
       ],
       sizeBytes,
       sha256,
-      apkUrl: "/Sonora-v1.9.55.apk",
+      apkUrl: "/Sonora-v1.9.56.apk",
       publishedAt: new Date().toISOString()
     };
     res.writeHead(200, {
@@ -3349,7 +3348,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {
       "Content-Type": MIME_MAP[".apk"],
       "Content-Length": stat.size,
-      "Content-Disposition": 'attachment; filename="Sonora-v1.9.55.apk"'
+      "Content-Disposition": 'attachment; filename="Sonora-v1.9.56.apk"'
     });
     fs.createReadStream(APK_PATH).pipe(res);
     return;

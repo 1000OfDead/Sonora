@@ -2,18 +2,47 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "1.9.55";
-window.SONORA_BUILD_NUMBER = 245;
-window.SONORA_REAL_BUILD_COUNT = 76;
+window.SONORA_APP_VERSION = "1.9.56";
+window.SONORA_BUILD_NUMBER = 246;
+window.SONORA_REAL_BUILD_COUNT = 77;
 window.SONORA_RELEASE_DATE = "06.12.2026";
 
 window.SONORA_CHANGELOG = [
   {
-    version: "1.9.55",
-    code: 245,
+    version: "1.9.56",
+    code: 246,
     date: "06 декабря 2026",
     tag: "Актуальный релиз",
     tagType: "current",
+    title: "Защита от случайного быстрого касания диска и просмотр простой обложки по нажатию",
+    titleEn: "Quick-Tap Disc Protection & Tap-to-View Simple Cover Showcase",
+    summary:
+      "Быстрое случайное касание CD или винила больше не прерывает воспроизведение и не дёргает вращение диска (захват срабатывает только при удержании или начале прокрутки), а одиночное нажатие на обычную обложку в плеере открывает её в полноразмерном окне просмотра.",
+    summaryEn:
+      "Accidental quick taps on CD or vinyl discs no longer interrupt playback or hitch disc rotation (hold engages smoothly on sustained press or immediate drag), and tapping a standard rounded cover in the player opens it in full-size showcase view.",
+    changes: [
+      {
+        type: "fix",
+        label: "Отсутствие остановки при быстром случайном касании CD или винила",
+        text: "Если случайно быстро коснуться вращающегося CD или винилового диска (без удержания и без прокрутки), музыка и вращение пластинки продолжаются абсолютно бесшовно без микропаузы и рывка. При намеренном удержании пальца (~0.18 с) или начале вращения захват диска срабатывает мгновенно.",
+        labelEn: "Zero Interruption on Accidental Quick Disc Tap",
+        textEn: "Quickly brushing or tapping a spinning CD/vinyl disc without holding or dragging no longer pauses playback or stops the platter; intentional holds (~185 ms) and immediate drag-spins still engage seamlessly."
+      },
+      {
+        type: "new",
+        label: "Полноразмерный просмотр простой обложки по нажатию в плеере",
+        text: "При нажатии на простую (скруглённую) обложку в плеере открывается крупное окно показа обложки в полном разрешении с названием трека, исполнителем, разрешением кадра и быстрой кнопкой сохранения в Галерею (долгое нажатие по-прежнему открывает смену обложки).",
+        labelEn: "Tap Simple Cover to Open Full-Size Cover Viewer",
+        textEn: "Tapping the standard rounded cover in the player opens the full-resolution cover viewer with track metadata, image dimensions, and one-tap save to Gallery (long-press still opens cover replacement)."
+      }
+    ]
+  },
+  {
+    version: "1.9.55",
+    code: 245,
+    date: "06 декабря 2026",
+    tag: "Предыдущий релиз",
+    tagType: "prev",
     title: "Точное удержание и вращение CD/винила без свайпа вкладок и квадратного артефакта",
     titleEn: "Exact CD & Vinyl Hold-to-Stop, Cover Swipe Isolation & Clean Circular Disc Rendering",
     summary:

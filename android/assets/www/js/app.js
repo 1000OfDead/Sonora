@@ -4180,14 +4180,27 @@
 
   function upgradePreviewArtUrl(url) {
     if (!url || typeof url !== "string") return "";
+    if (
+      url.startsWith("idb:") &&
+      window.SonoraThemeManager &&
+      typeof window.SonoraThemeManager.resolveWallpaperRef === "function"
+    ) {
+      url = window.SonoraThemeManager.resolveWallpaperRef(url) || "";
+    }
     return url
+      .replace(/([?&])thumb=1(&|$)/, (_, p1, p2) => (p2 ? p1 : ""))
+      .replace(/[?&]$/, "")
       .replace(/\/100x100bb\./i, "/600x600bb.")
       .replace(/\/250x250-000000-80-0-0\./i, "/1000x1000-000000-80-0-0.")
       .replace(/-large\.(jpg|jpeg|png)/i, "-t500x500.$1");
   }
 
   function openCoverZoomLightbox(opts) {
-    const items = Array.isArray(opts && opts.items) ? opts.items.filter((x) => x && (x.artUrl || x.thumbUrl)) : [];
+    const items = Array.isArray(opts && opts.items)
+      ? opts.items.filter(
+          (x) => x && (x.artUrl || x.thumbUrl || x.customHtml)
+        )
+      : [];
     if (items.length === 0) return;
     closeCoverZoomLightbox();
 
@@ -4202,7 +4215,8 @@
     const renderSlide = () => {
       const it = items[curIdx] || items[0];
       const hdSrc = upgradePreviewArtUrl(it.artUrl || it.thumbUrl || "");
-      const thumbSrc = it.thumbUrl || hdSrc;
+      const thumbSrc = upgradePreviewArtUrl(it.thumbUrl || "") || hdSrc;
+      const hasImgSrc = Boolean(hdSrc);
       const srcName = it.source || it.platformName || "HD";
       const mainTitle = it.title || it.album || (en ? "Cover Preview" : "Предпросмотр обложки");
       const subLine = [it.artist, it.album && it.album !== it.title ? it.album : ""]
@@ -4227,8 +4241,19 @@
           </div>
 
           <div class="cover-zoom-stage" id="cz-stage">
-            <img class="cz-thumb-bg" src="${escapeHtml(thumbSrc)}" alt="" />
-            <img class="cz-hd-img" id="cz-hd-img" src="${escapeHtml(hdSrc)}" alt="" />
+            ${
+              hasImgSrc
+                ? `<img class="cz-thumb-bg" id="cz-thumb-bg" src="${escapeHtml(thumbSrc)}" alt="" />
+                   <img class="cz-hd-img" id="cz-hd-img" src="${escapeHtml(hdSrc)}" alt="" />`
+                : ""
+            }
+            ${
+              it.customHtml
+                ? `<div class="cover-zoom-custom" id="cz-custom-fallback" style="${
+                    hasImgSrc ? "display:none" : ""
+                  }">${it.customHtml}</div>`
+                : ""
+            }
             ${
               hasMulti
                 ? `
@@ -4249,6 +4274,13 @@
               en ? "Close" : "Закрыть"
             }</button>
             ${
+              typeof opts.onDownload === "function" && hasImgSrc
+                ? `<button type="button" class="pill-btn" id="cz-btn-download">⬇ ${
+                    en ? "Save" : "Скачать"
+                  }</button>`
+                : ""
+            }
+            ${
               typeof opts.onCrop === "function"
                 ? `<button type="button" class="pill-btn" id="cz-btn-crop">✂ ${
                     en ? "Crop" : "Кадр"
@@ -4267,20 +4299,39 @@
       `;
 
       const hdImg = overlay.querySelector("#cz-hd-img");
+      const thumbImg = overlay.querySelector("#cz-thumb-bg");
+      const customFallback = overlay.querySelector("#cz-custom-fallback");
       const dimBadge = overlay.querySelector("#cz-dim-badge");
-      if (hdImg && dimBadge) {
+      if (hdImg) {
         const updateDims = () => {
-          if (hdImg.naturalWidth > 0 && hdImg.naturalHeight > 0) {
+          if (dimBadge && hdImg.naturalWidth > 0 && hdImg.naturalHeight > 0) {
             dimBadge.textContent = `${srcName} • ${hdImg.naturalWidth}×${hdImg.naturalHeight}`;
           }
         };
-        if (hdImg.complete) updateDims();
-        hdImg.addEventListener("load", updateDims, { once: true });
+        const handleImgError = () => {
+          hdImg.style.display = "none";
+          if (thumbImg) thumbImg.style.display = "none";
+          if (customFallback) customFallback.style.display = "";
+          const dlBtn = overlay.querySelector("#cz-btn-download");
+          if (dlBtn) dlBtn.style.display = "none";
+        };
+        if (hdImg.complete) {
+          if (hdImg.naturalWidth > 0) updateDims();
+          else handleImgError();
+        } else {
+          hdImg.addEventListener("load", updateDims, { once: true });
+          hdImg.addEventListener("error", handleImgError, { once: true });
+        }
       }
 
       overlay.querySelector("#cz-btn-close-x")?.addEventListener("click", () => {
         haptic();
         closeCoverZoomLightbox();
+      });
+      overlay.querySelector("#cz-btn-download")?.addEventListener("click", () => {
+        if (typeof opts.onDownload === "function") {
+          opts.onDownload(it, curIdx);
+        }
       });
       overlay.querySelector("#cz-btn-cancel")?.addEventListener("click", () => {
         haptic();
@@ -15491,7 +15542,7 @@
         );
       });
     } else if (type === "aboutUs") {
-      const appVer = window.SONORA_APP_VERSION || "1.9.55";
+      const appVer = window.SONORA_APP_VERSION || "1.9.56";
       const buildNum =
         window.SONORA_REAL_BUILD_COUNT ||
         (Array.isArray(window.SONORA_CHANGELOG) ? window.SONORA_CHANGELOG.length : 64);
@@ -16355,9 +16406,122 @@
         { passive: true }
       );
 
+      let discHoldEngageTimer = null;
+      let roundedPress = null;
+
+      const openNowPlayingCoverShowcase = () => {
+        const snap = engine.getSnapshot();
+        const rawTrack = snap.track;
+        if (!rawTrack) return;
+        const track = applyTrackEditsToItem(rawTrack);
+        const en = isAppEnglish();
+
+        const activeSavedQ = state.savedQueues.find(
+          (sq) => sq.id === state.activeQueueId
+        );
+        const activePlId =
+          activeSavedQ &&
+          activeSavedQ.sourceKey &&
+          activeSavedQ.sourceKey.startsWith("playlist:")
+            ? activeSavedQ.sourceKey.slice("playlist:".length)
+            : "";
+        const activePl = activePlId
+          ? state.playlists.find((p) => p.id === activePlId)
+          : null;
+
+        const hasTrackOwnArt = !!(track.artUrl && track.artUrl !== "__none__");
+        const usePlaylistArt =
+          !hasTrackOwnArt &&
+          activePl &&
+          (activePl.artUrl || engine.queue.length >= 4);
+
+        const fallbackMarkup = usePlaylistArt
+          ? buildPlaylistCoverMarkup(
+              engine.queue.map((qt) => applyTrackEditsToItem(qt)),
+              activePl ? activePl.artUrl : "",
+              true
+            )
+          : buildCoverMarkup(track, true);
+
+        const stageImg = artStageEl.querySelector(
+          "#vinyl-disc-wrapper > .gen-cover > .cover-real-img"
+        );
+        const stageImgBroken = Boolean(
+          stageImg &&
+            (stageImg.style.display === "none" ||
+              (stageImg.complete && stageImg.naturalWidth === 0))
+        );
+
+        let effectiveArtUrl = "";
+        if (hasTrackOwnArt && !stageImgBroken) {
+          effectiveArtUrl = track.artUrl;
+        } else if (
+          usePlaylistArt &&
+          activePl &&
+          activePl.artUrl &&
+          activePl.artUrl !== "__none__" &&
+          !stageImgBroken
+        ) {
+          effectiveArtUrl = activePl.artUrl;
+        }
+
+        openCoverZoomLightbox({
+          items: [
+            {
+              artUrl: effectiveArtUrl,
+              thumbUrl: effectiveArtUrl,
+              customHtml: fallbackMarkup,
+              title: track.title,
+              artist: track.artist,
+              album: track.album,
+              source: en ? "Cover" : "Обложка"
+            }
+          ],
+          onDownload: effectiveArtUrl
+            ? () => downloadTrackCover(track, effectiveArtUrl)
+            : undefined
+        });
+      };
+
+      const engageDiscHold = (spin) => {
+        if (!spin || spin.engaged) return;
+        spin.engaged = true;
+        clearTimeout(discHoldEngageTimer);
+        discHoldEngageTimer = null;
+
+        const snapNow = engine.getSnapshot();
+        const durNow =
+          snapNow.durationMs ||
+          (snapNow.track ? snapNow.track.durationMs || 0 : 0);
+        const posNow =
+          discSpinState.isCoastingSeek && state.isScrubbing
+            ? state.scrubMs
+            : snapNow.positionMs || 0;
+
+        spin.durMs = durNow;
+        spin.basePosMs = posNow;
+        spin.lastCommittedMs = posNow;
+
+        const seekMode = Boolean(state.prefs.discSpinSeek);
+        const shouldResume =
+          seekMode && Boolean(snapNow.playing || discSpinState.resumeAfterSpin);
+        discSpinState.isHolding = true;
+        discSpinState.isCoastingSeek = false;
+        discSpinState.resumeAfterSpin = shouldResume;
+        discFreeSpinVel = 0;
+        if (seekMode && snapNow.playing) {
+          engine.pause();
+        }
+        document
+          .getElementById("artwork-disc-shell")
+          ?.classList.add("is-user-spinning");
+      };
+
       artStageEl.addEventListener("pointerdown", (e) => {
         if (e.button && e.button !== 0) return;
         clearTimeout(coverHoldTimer);
+        clearTimeout(discHoldEngageTimer);
+        discHoldEngageTimer = null;
 
         const covStyle =
           state.prefs.coverStyle === "circle"
@@ -16366,13 +16530,24 @@
 
         if (state.playerLyricsOpen) {
           activeSpin = null;
+          roundedPress = null;
           return;
         }
 
-        // Long-press cover picker only for non-turntable rounded cover style
+        // Simple cover style: tap opens full-size cover viewer; long-press opens cover picker
         if (covStyle !== "vinyl" && covStyle !== "cd") {
           activeSpin = null;
+          roundedPress = {
+            pointerId: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            moved: false,
+            holdFired: false
+          };
           coverHoldTimer = setTimeout(() => {
+            if (!roundedPress || roundedPress.moved) return;
+            roundedPress.holdFired = true;
+            haptic();
             const snap = engine.getSnapshot();
             if (snap.track) {
               triggerCoverPickForTracks([snap.track.id], "direct");
@@ -16381,6 +16556,7 @@
           return;
         }
 
+        roundedPress = null;
         const shell = document.getElementById("artwork-disc-shell");
         if (!shell) {
           activeSpin = null;
@@ -16400,19 +16576,6 @@
             ? state.scrubMs
             : snap.positionMs || 0;
 
-        // Immediately catch & freeze the platter (and track time if discSpinSeek is active) while held!
-        const seekMode = Boolean(state.prefs.discSpinSeek);
-        const shouldResume =
-          seekMode && Boolean(snap.playing || discSpinState.resumeAfterSpin);
-        discSpinState.isHolding = true;
-        discSpinState.isDragging = false;
-        discSpinState.isCoastingSeek = false;
-        discSpinState.resumeAfterSpin = shouldResume;
-        discFreeSpinVel = 0;
-        if (seekMode && snap.playing) {
-          engine.pause();
-        }
-        shell.classList.add("is-user-spinning");
         try {
           artStageEl.setPointerCapture?.(e.pointerId);
         } catch (_) {}
@@ -16426,6 +16589,7 @@
 
         activeSpin = {
           pointerId: e.pointerId,
+          engaged: false,
           startX: e.clientX,
           startY: e.clientY,
           prevX: e.clientX,
@@ -16445,11 +16609,37 @@
           lastLiveSeekTs: 0,
           lastCommittedMs: startPosMs
         };
+
+        // If platter is currently coasting from a manual flick, catch it immediately;
+        // otherwise ignore quick accidental taps (< 185ms without drag) so playback & spin never hiccup!
+        if (
+          discSpinState.isCoastingSeek ||
+          Math.abs(discFreeSpinVel) > 25
+        ) {
+          engageDiscHold(activeSpin);
+        } else {
+          const pendingSpin = activeSpin;
+          discHoldEngageTimer = setTimeout(() => {
+            if (activeSpin === pendingSpin && !pendingSpin.engaged) {
+              engageDiscHold(pendingSpin);
+            }
+          }, 185);
+        }
       });
 
       artStageEl.addEventListener("pointermove", (e) => {
         if (!activeSpin) {
-          clearTimeout(coverHoldTimer);
+          if (roundedPress && e.pointerId === roundedPress.pointerId) {
+            if (
+              Math.hypot(
+                e.clientX - roundedPress.startX,
+                e.clientY - roundedPress.startY
+              ) > 10
+            ) {
+              roundedPress.moved = true;
+              clearTimeout(coverHoldTimer);
+            }
+          }
           return;
         }
         if (e.pointerId !== activeSpin.pointerId) return;
@@ -16494,6 +16684,7 @@
         const nowTs = performance.now();
 
         if (!discSpinState.isDragging) {
+          engageDiscHold(activeSpin);
           discSpinState.isDragging = true;
           discFreeSpinVel = 0;
           activeSpin.prevX = e.clientX;
@@ -16594,7 +16785,28 @@
 
       const finishDiscPointer = (e) => {
         clearTimeout(coverHoldTimer);
-        if (!activeSpin || (e && e.pointerId !== activeSpin.pointerId)) {
+        clearTimeout(discHoldEngageTimer);
+        discHoldEngageTimer = null;
+
+        if (!activeSpin) {
+          if (roundedPress && (!e || e.pointerId === roundedPress.pointerId)) {
+            const rp = roundedPress;
+            roundedPress = null;
+            if (
+              e &&
+              e.type === "pointerup" &&
+              !rp.moved &&
+              !rp.holdFired &&
+              !state.playerLyricsOpen
+            ) {
+              haptic();
+              openNowPlayingCoverShowcase();
+            }
+          }
+          return;
+        }
+
+        if (e && e.pointerId !== activeSpin.pointerId) {
           return;
         }
         const spin = activeSpin;
@@ -16605,6 +16817,11 @@
             artStageEl.releasePointerCapture?.(e.pointerId);
           }
         } catch (_) {}
+
+        // Quick accidental tap (< 185ms without drag): never engaged, so do nothing at all!
+        if (!spin.engaged) {
+          return;
+        }
 
         const wasDragging = discSpinState.isDragging;
         const isCancel = Boolean(e && e.type === "pointercancel");

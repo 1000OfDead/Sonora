@@ -392,6 +392,7 @@ button {
 
 .artwork-frame.style-rounded {
   border-radius: var(--r-xl);
+  cursor: zoom-in;
 }
 
 /* Stationary circular drop-shadow under Vinyl & CD so the rotating layer has ZERO outer square shadow quad */
@@ -2976,7 +2977,7 @@ body[data-density="compact"] .track-thumb {
   touch-action: pan-y;
 }
 
-.cover-zoom-stage img {
+.cover-zoom-stage > img {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -2986,14 +2987,21 @@ body[data-density="compact"] .track-thumb {
   -webkit-user-drag: none;
 }
 
-.cover-zoom-stage img.cz-thumb-bg {
+.cover-zoom-stage > img.cz-thumb-bg {
   object-fit: cover;
   filter: blur(14px) brightness(0.45);
   transform: scale(1.08);
 }
 
-.cover-zoom-stage img.cz-hd-img {
+.cover-zoom-stage > img.cz-hd-img {
   transition: opacity 0.16s ease;
+}
+
+.cover-zoom-custom {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 
 .cover-zoom-nav {
