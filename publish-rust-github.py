@@ -1,26 +1,31 @@
 #!/usr/bin/env python3
 """
-Публикация открытого исходного кода SonoraRust в ветку `rust` репозитория 1000OfDead/Sonora
-и выпуск релиза `v2.0.x-rs` (с полным списком отличий от обычной Sonora и манифестом update-rust.json,
-при этом make_latest="false", чтобы не затрагивать автообновление классической версии Sonora).
+Автоматическая публикация исходного кода и OTA-обновления SonoraRust в GitHub (1000OfDead/Sonora):
+1. Синхронизирует ветку `rust` И папку `SonoraRust/` в ветке `main`;
+2. Публикует версионный релиз `v2.x.y-rs` (`SonoraRust-v2.x.y-rs.apk` + `update-rust.json`);
+3. Обновляет постоянный канал `rust-latest` (`https://github.com/1000OfDead/Sonora/releases/download/rust-latest/update-rust.json`)
+   и прикрепляет свежий `update-rust.json` + APK к текущему `Latest` релизу (не затрагивая `update.json` стандартной Sonora),
+   чтобы SonoraRust докачивала обновления через GitHub Releases точно так же надёжно и без лимитов, как стандартная версия!
 """
+import base64
 import concurrent.futures
 import datetime
 import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-import base64
 
 REPO = os.environ.get("SONORA_GITHUB_REPO", "1000OfDead/Sonora")
 BRANCH = "rust"
 CREDS_FILE = os.path.expanduser("~/.git-credentials")
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 MANIFEST_XML = os.path.join(PROJECT_ROOT, "android", "AndroidManifest.xml")
+CHANGELOG_JS = os.path.join(PROJECT_ROOT, "android", "assets", "www", "js", "changelog.js")
 
 EXCLUDED_DIRS = {
     ".git",
@@ -71,7 +76,7 @@ def gh_request(method, url, pat, data=None, content_type="application/json"):
         "Authorization": f"Bearer {pat}",
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "SonoraRust-OpenSource-Publisher/2.0",
+        "User-Agent": "SonoraRust-OpenSource-Publisher/2.1",
     }
     body = None
     if data is not None:
@@ -127,7 +132,6 @@ def collect_project_files(extra_files=None):
 
 
 def sync_rust_branch(pat, ver_name, ver_code, extra_files):
-    # Check if branch `rust` already exists; if not, branch off `main` head
     parent_commit_sha = None
     existing_shas = {}
     branch_exists = False
@@ -162,6 +166,10 @@ def sync_rust_branch(pat, ver_name, ver_code, extra_files):
         else:
             to_upload.append((rel_path, raw_bytes, mode))
 
+    if not to_upload and set(local_files.keys()) == set(existing_shas.keys()):
+        print(f"✓ Ветка '{BRANCH}' уже актуальна ({len(final_entries)} файлов)")
+        return parent_commit_sha
+
     def upload_blob(item):
         rel_p, raw_b, md = item
         b64 = base64.b64encode(raw_b).decode("ascii")
@@ -194,7 +202,7 @@ def sync_rust_branch(pat, ver_name, ver_code, extra_files):
         f"https://api.github.com/repos/{REPO}/git/commits",
         pat,
         {
-            "message": f"release(rust): SonoraRust v{ver_name} (versionCode={ver_code}) — Native Zero-Bloat Rust Audio Core",
+            "message": f"release(rust): SonoraRust v{ver_name} (versionCode={ver_code}) — Native Rust DSP & In-App OTA",
             "tree": created_tree["sha"],
             "parents": [parent_commit_sha],
         },
@@ -216,7 +224,7 @@ def sync_rust_branch(pat, ver_name, ver_code, extra_files):
             {"ref": f"refs/heads/{BRANCH}", "sha": new_sha},
         )
 
-    print(f"✓ Ветка '{BRANCH}' опубликована: https://github.com/{REPO}/tree/{BRANCH} (commit {new_sha[:7]}, файлов: {len(tree_payload)})")
+    print(f"✓ Ветка '{BRANCH}' опубликована: https://github.com/{REPO}/tree/{BRANCH} (commit {new_sha[:7]})")
     return new_sha
 
 
@@ -228,6 +236,60 @@ def parse_manifest_version():
     return int(code_m.group(1)), name_m.group(1)
 
 
+def parse_latest_changelog(ver_name):
+    with open(CHANGELOG_JS, "r", encoding="utf-8") as f:
+        js = f.read()
+    real_builds = len(re.findall(r'version:\s*"[^"]+"', js))
+    idx = js.find(f'version: "{ver_name}"')
+    chunk = js[idx : idx + 3500] if idx >= 0 else js[:3500]
+    title_m = re.search(r'title:\s*"([^"]+)"', chunk)
+    sum_m = re.search(r'summary:\s*"([^"]+)"', chunk)
+    labels = re.findall(r'label:\s*"([^"]+)"\s*,\s*text:\s*"([^"]+)"', chunk)
+    title = title_m.group(1) if title_m else f"SonoraRust v{ver_name}"
+    summary = sum_m.group(1) if sum_m else ""
+    notes = [f"{lbl}: {txt}" for lbl, txt in labels[:6]]
+    return title, summary, notes, real_builds
+
+
+def upsert_release_and_assets(pat, tag_name, target_branch, name, body, prerelease, assets_to_upload, remove_old_rust_apks=False):
+    release = None
+    try:
+        release = gh_request("GET", f"https://api.github.com/repos/{REPO}/releases/tags/{tag_name}", pat)
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+
+    payload = {
+        "tag_name": tag_name,
+        "target_commitish": target_branch,
+        "name": name,
+        "body": body,
+        "draft": False,
+        "prerelease": prerelease,
+        "make_latest": "false",
+    }
+
+    if release and release.get("id"):
+        release = gh_request("PATCH", f"https://api.github.com/repos/{REPO}/releases/{release['id']}", pat, payload)
+    else:
+        release = gh_request("POST", f"https://api.github.com/repos/{REPO}/releases", pat, payload)
+
+    rel_id = release["id"]
+    existing_assets = release.get("assets", [])
+    upload_names = {n for n, _, _ in assets_to_upload}
+
+    for a in existing_assets:
+        aname = a.get("name", "")
+        if aname in upload_names or (remove_old_rust_apks and aname.startswith("SonoraRust-") and aname.endswith(".apk")):
+            gh_request("DELETE", f"https://api.github.com/repos/{REPO}/releases/assets/{a['id']}", pat)
+
+    for asset_name, raw_bytes, ctype in assets_to_upload:
+        up_url = f"https://uploads.github.com/repos/{REPO}/releases/{rel_id}/assets?name=" + urllib.parse.quote(asset_name)
+        gh_request("POST", up_url, pat, raw_bytes, content_type=ctype)
+
+    return release
+
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: publish-rust-github.py <path-to-SonoraRust-apk>")
@@ -236,10 +298,11 @@ def main():
     apk_path = sys.argv[1]
     pat = load_pat()
     if not pat:
-        print("GITHUB_PAT not found")
-        sys.exit(1)
+        print("[GitHub OTA] Пропуск: GITHUB_PAT не задан.")
+        return
 
     ver_code, ver_name = parse_manifest_version()
+    title, summary, notes, real_builds = parse_latest_changelog(ver_name)
     tag_name = f"v{ver_name}"
     apk_filename = f"SonoraRust-v{ver_name}.apk"
 
@@ -250,22 +313,10 @@ def main():
     published_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     apk_download_url = f"https://github.com/{REPO}/releases/download/{tag_name}/{apk_filename}"
 
-    title = "Гибридное издание Sonora на Rust: 10-полосный Студийный DSP, 1024-pt FFT без разрешений и перенос медиатеки"
-    summary = (
-        "Альтернативное издание SonoraRust (com.sonora.rust — устанавливается рядом с обычной Sonora без конфликта) "
-        "с аудио-ядром на чистом Rust (0 сторонних крейтов, ~18 КБ ОЗУ ядра, 64 КБ потоковый теггер) и универсальным переносом данных."
-    )
-    notes = [
-        "10-полосный Студийный Rust Biquad EQ (31 Гц – 16 кГц), Preamp (-12..+12 дБ), суб-бас гармоники, расширение стерео M/S, кроссфид Бауэра и мягкий лимитер Pade-tanh",
-        "Реальный 1024-точечный анализатор спектра БПФ (Radix-2 FFT) прямо из PCM-потока без разрешения RECORD_AUDIO",
-        "Потоковая перезапись обложек и тегов MP3/FLAC/WAV фиксированными порциями по 64 КБ без загрузки тяжёлых файлов в ОЗУ",
-        "Универсальный Экспорт и Импорт (Sonora ↔ SonoraRust): время прослушивания, избранное, плейлисты, настройки, файл иконок для треков без обложек, архив обложек картинками и треки по желанию",
-    ]
-
     update_manifest = {
         "versionName": ver_name,
         "versionCode": ver_code,
-        "realBuildCount": 3,
+        "realBuildCount": real_builds,
         "title": title,
         "summary": summary,
         "notes": notes,
@@ -278,80 +329,101 @@ def main():
     with open(os.path.join(PROJECT_ROOT, "update-rust.json"), "wb") as uf:
         uf.write(update_json_bytes)
 
-    release_body = f"""### 🦀 SonoraRust `v{ver_name}` — Гибридная версия Sonora с аудио-ядром на Rust
+    release_body = f"""### 🦀 SonoraRust `v{ver_name}` — {title}
 
-`SonoraRust` имеет отдельное имя пакета **`com.sonora.rust`**, поэтому **устанавливается рядом с обычной `Sonora` (`com.sonora.player`)** на один телефон без перезаписи и конфликтов.
+{summary}
 
 ---
 
 ### 🔍 Список отличий `SonoraRust` от обычной `Sonora`
 
-| Возможность | Обычная **Sonora (`v1.9.57`)** | **SonoraRust (`v{ver_name}`)** |
+| Возможность | Обычная **Sonora (`com.sonora.player`)** | **SonoraRust (`com.sonora.rust`, `v{ver_name}`)** |
 |---|---|---|
-| **Имя пакета Android** | `com.sonora.player` | `com.sonora.rust` *(ставится параллельно)* |
-| **Звуковой движок** | Системный `MediaPlayer` Android | Потоковый `MediaExtractor` + `MediaCodec` (`8/16/24/32-bit`, `Float`, прямой `WAV`) → **`libsonora_rs.so` (Rust)** → `AudioTrack` + авто-резерв `MediaPlayer` |
-| **Эквалайзер и обработка звука** | 5-полосный системный эквалайзер + `BassBoost` | **10-полосный Студийный Rust Biquad EQ (`f64`, `31 Гц – 16 кГц`)**, предусилитель `Preamp (-12..+12 дБ)`, генератор суб-гармоник баса, стерео-сцена `M/S (50–200%)`, кроссфид Бауэра для наушников и `True-Peak Pade-tanh Soft Limiter` |
-| **Спектральный анализатор** | Плавная огибающая / WebAudio | **Настоящее 1024-точечное БПФ (`Radix-2 FFT`, окно Ханна)** прямо из PCM-потока **без запроса разрешения на микрофон (`RECORD_AUDIO`)** |
-| **Вшивание обложек и тегов** | Обработка в памяти JVM | **Потоковый Rust-движок с буфером `64 КБ`** (`MP3 ID3v2.3`, `FLAC VORBIS_COMMENT + PICTURE`, `WAV RIFF/ID3`) — даже тяжёлые FLAC не загружаются целиком в ОЗУ |
-| **Поисковый индекс медиатеки** | Фильтрация строк в JS | **Единый непрерывный аренный UTF-8 буфер в Rust** (мгновенный поиск по кириллице и латинице без нагрузки на GC) |
-| **Потребление памяти и размер** | `~3.9 МБ` APK | **`{size_bytes / (1024 * 1024):.2f} МБ` APK** (`0` сторонних крейтов, статика аудио-ядра **`~18–20 КБ` ОЗУ**, `0` аллокаций в секунду) |
+| **Пакет Android** | `com.sonora.player` | `com.sonora.rust` *(устанавливается параллельно)* |
+| **Звуковой движок** | Системный `MediaPlayer` | Потоковый `MediaExtractor` + `MediaCodec` (`8/16/24/32-bit`, `Float`, прямой `WAV`) → **`libsonora_rs.so` (Rust)** → `AudioTrack` + авто-резерв `MediaPlayer` |
+| **Эквалайзер и DSP** | 5-полосный системный эквалайзер + `BassBoost` | **10-полосный Студийный Rust Biquad EQ (`f64`, `31 Гц – 16 кГц`)**, `Preamp (-12..+12 дБ)`, суб-бас гармоники, стерео `M/S (50–200%)`, кроссфид Бауэра и мягкий анти-клиппер `True-Peak Pade-tanh` |
+| **Спектральный анализатор** | Огибающая / WebAudio | **Реальное 1024-точечное БПФ (`Radix-2 FFT`, окно Ханна)** прямо из PCM-буфера **без разрешения на микрофон (`RECORD_AUDIO`)** |
+| **Запись обложек и тегов** | Через память JVM | **Потоковый Rust-движок чанками по `64 КБ`** (`MP3 ID3v2.3`, `FLAC VORBIS_COMMENT + PICTURE`, `WAV RIFF/ID3`) |
+| **Поисковый индекс** | Поиск строк в JS | **Непрерывный аренный UTF-8 буфер в Rust** (`0` нагрузки на GC) |
+| **Память и размер** | `~3.8 МБ` APK | **`{size_bytes / (1024 * 1024):.2f} МБ` APK** (`0` сторонних крейтов, статика DSP-ядра **`~18–20 КБ` ОЗУ**, `0` аллокаций/сек) |
+| **Автообновление (OTA)** | Каскад `GitHub Releases` (`update.json`) | **Такой же каскад `GitHub Releases` (`rust-latest` / `update-rust.json`)** с прямой докачкой APK и запуском системного установщика Android |
 
----
-
-### 📦 Перенос медиатеки, обложек и статистики (`Sonora ↔ SonoraRust`)
-
-В обеих версиях (**«Настройки → Файлы → Перенос данных и Обложек»**) работает единый потоковый формат `.zip`:
-- **Без повторного копирования треков** (если музыка уже лежит на телефоне) или **с сохранением самих аудиофайлов по желанию**;
-- **Умный режим обложек «Только где ещё нет обложек»** — заполняет недостающие иконки трекам на `SonoraRust`, не затирая уже существующие;
-- **Отдельная выгрузка всех иконок просто картинками (`.zip`)** (`Обложки треков/Исполнитель - Трек.jpg`) или отдельным файлом пакета иконок;
-- Полный перенос **времени прослушивания**, **счётчиков**, **избранного**, **плейлистов**, **текстов песен** и **настроек плеера** (с авто-адаптацией 5 ↔ 10 полос эквалайзера).
-
----
-
-- **Исходный код ветки Rust:** [`https://github.com/{REPO}/tree/{BRANCH}`](https://github.com/{REPO}/tree/{BRANCH})
+- **Исходный код в `main`:** [`https://github.com/{REPO}/tree/main/SonoraRust`](https://github.com/{REPO}/tree/main/SonoraRust)
+- **Документ со списком отличий:** [`SONORA_RUST_DIFFERENCES.md`](https://github.com/{REPO}/blob/main/SONORA_RUST_DIFFERENCES.md)
 - **Версия:** `{ver_name}` (`versionCode={ver_code}`)
 - **Размер APK:** `{size_bytes / (1024 * 1024):.2f} МБ`
 - **SHA-256:** `{sha256_hex}`
 """
 
-    sync_rust_branch(pat, ver_name, ver_code, {"update-rust.json": (update_json_bytes, "100644")})
+    # 1. Sync `rust` branch
+    rust_commit_sha = sync_rust_branch(pat, ver_name, ver_code, {"update-rust.json": (update_json_bytes, "100644")})
 
-    release = None
+    # 2. Mirror SonoraRust/ onto `main` branch via sonora-player/publish-github-release.py if present
+    main_pub = "/home/user/sonora-player/publish-github-release.py"
+    if os.path.isfile(main_pub):
+        env = os.environ.copy()
+        env["SONORA_COMMIT_MSG"] = f"release(SonoraRust): SonoraRust v{ver_name} (versionCode={ver_code}) — In-App OTA & Rust Audio Core"
+        subprocess.run(["python3", main_pub, "--sync-code-only"], env=env, check=True)
+
+    # 3. Publish versioned release v2.x.y-rs
+    upsert_release_and_assets(
+        pat,
+        tag_name=tag_name,
+        target_branch=BRANCH,
+        name=f"🦀 SonoraRust v{ver_name} — {title[:68]}",
+        body=release_body,
+        prerelease=False,
+        assets_to_upload=[
+            (apk_filename, apk_bytes, "application/vnd.android.package-archive"),
+            ("update-rust.json", update_json_bytes, "application/json"),
+        ],
+    )
+
+    # 4. Update permanent zero-rate-limit rolling OTA channel `rust-latest` (on github.com/releases/download/rust-latest/update-rust.json)
+    #    Move tag `rust-latest` to latest rust_commit_sha if it already exists
     try:
-        release = gh_request("GET", f"https://api.github.com/repos/{REPO}/releases/tags/{tag_name}", pat)
-    except urllib.error.HTTPError as e:
-        if e.code != 404:
-            raise
+        gh_request(
+            "PATCH",
+            f"https://api.github.com/repos/{REPO}/git/refs/tags/rust-latest",
+            pat,
+            {"sha": rust_commit_sha, "force": True},
+        )
+    except urllib.error.HTTPError:
+        pass
 
-    payload = {
-        "tag_name": tag_name,
-        "target_commitish": BRANCH,
-        "name": f"🦀 SonoraRust v{ver_name} — Студийный 10-полосный Rust DSP и перенос данных",
-        "body": release_body,
-        "draft": False,
-        "prerelease": False,
-        "make_latest": "false",
-    }
+    upsert_release_and_assets(
+        pat,
+        tag_name="rust-latest",
+        target_branch=BRANCH,
+        name=f"🦀 SonoraRust Rolling OTA Channel (актуальная: v{ver_name})",
+        body=f"Постоянный релизный канал автообновления (OTA) для **SonoraRust** (`com.sonora.rust`). Актуальная сборка: **`v{ver_name}`** (`versionCode={ver_code}`).",
+        prerelease=True,
+        assets_to_upload=[
+            ("update-rust.json", update_json_bytes, "application/json"),
+            (apk_filename, apk_bytes, "application/vnd.android.package-archive"),
+        ],
+        remove_old_rust_apks=True,
+    )
 
-    if release and release.get("id"):
-        release = gh_request("PATCH", f"https://api.github.com/repos/{REPO}/releases/{release['id']}", pat, payload)
-    else:
-        release = gh_request("POST", f"https://api.github.com/repos/{REPO}/releases", pat, payload)
-
-    rel_id = release["id"]
-    existing_assets = release.get("assets", [])
-
-    def upload_asset(name, raw_bytes, ctype):
-        for a in existing_assets:
-            if a.get("name") == name:
+    # 5. Also refresh `update-rust.json` + latest SonoraRust APK on the current `Latest` release so front-page & fallback step 2 stay current
+    try:
+        latest_rel = gh_request("GET", f"https://api.github.com/repos/{REPO}/releases/latest", pat)
+        lat_id = latest_rel["id"]
+        for a in latest_rel.get("assets", []):
+            aname = a.get("name", "")
+            if aname == "update-rust.json" or (aname.startswith("SonoraRust-") and aname.endswith(".apk")):
                 gh_request("DELETE", f"https://api.github.com/repos/{REPO}/releases/assets/{a['id']}", pat)
-        up_url = f"https://uploads.github.com/repos/{REPO}/releases/{rel_id}/assets?name=" + urllib.parse.quote(name)
-        return gh_request("POST", up_url, pat, raw_bytes, content_type=ctype)
-
-    upload_asset(apk_filename, apk_bytes, "application/vnd.android.package-archive")
-    upload_asset("update-rust.json", update_json_bytes, "application/json")
+        for asset_name, raw_b, ctype in [
+            (apk_filename, apk_bytes, "application/vnd.android.package-archive"),
+            ("update-rust.json", update_json_bytes, "application/json"),
+        ]:
+            up_url = f"https://uploads.github.com/repos/{REPO}/releases/{lat_id}/assets?name=" + urllib.parse.quote(asset_name)
+            gh_request("POST", up_url, pat, raw_b, content_type=ctype)
+    except Exception as e:
+        print(f"[Warn] Не удалось обновить доп. ассет в Latest: {e}")
 
     print(f"✓ Релиз SonoraRust опубликован: https://github.com/{REPO}/releases/tag/{tag_name}")
+    print(f"✓ Канал OTA rust-latest: https://github.com/{REPO}/releases/download/rust-latest/update-rust.json")
     print(f"✓ Прямая ссылка APK: {apk_download_url}")
     print(f"✓ SHA-256: {sha256_hex}")
 

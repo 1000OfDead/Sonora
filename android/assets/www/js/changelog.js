@@ -2,18 +2,40 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "2.0.2-rs";
-window.SONORA_BUILD_NUMBER = 302;
-window.SONORA_REAL_BUILD_COUNT = 3;
+window.SONORA_APP_VERSION = "2.0.3-rs";
+window.SONORA_BUILD_NUMBER = 303;
+window.SONORA_REAL_BUILD_COUNT = 4;
 window.SONORA_RELEASE_DATE = "06.12.2026";
 
 window.SONORA_CHANGELOG = [
   {
-    version: "2.0.2-rs",
-    code: 302,
+    version: "2.0.3-rs",
+    code: 303,
     date: "06 декабря 2026",
     tag: "Sonora Rust",
     tagType: "current",
+    title: "Полноценное внутриприложенческое скачивание и установка обновлений (OTA) как в стандартной Sonora",
+    titleEn: "Full In-App OTA Update Downloading & Self-Installation Like Mainline Sonora",
+    summary:
+      "Модуль автообновления SonoraRust переведён на ту же безотказную каскадную архитектуру GitHub Releases (github.com/1000OfDead/Sonora), что и в классической версии: автоматическая проверка при запуске, прямое скачивание APK с полосой прогресса, проверка SHA-256 и пакета com.sonora.rust и запуск системного установщика Android без зависимости от raw.githubusercontent.com.",
+    summaryEn:
+      "Upgraded SonoraRust's in-app OTA updater to use the same resilient GitHub Releases cascade as mainline Sonora: automatic startup check, direct streaming APK download with live progress, SHA-256 & com.sonora.rust package verification, and 1-tap Android installer launch without relying on raw.githubusercontent.com.",
+    changes: [
+      {
+        type: "new",
+        label: "Прямая докачка обновлений через GitHub Releases без лимитов и блокировок",
+        text: "Проверка обновлений в AppUpdateManager теперь сначала запрашивает выделенный релизный манифест rust-latest и Latest напрямую с github.com (0 лимитов API и устойчивость к блокировкам raw.githubusercontent.com), затем резервные ветки и GitHub API, скачивает свежий SonoraRust APK с живым прогрессом и запускает системное обновление в 1 нажатие.",
+        labelEn: "Resilient 4-Tier GitHub Releases OTA Cascade",
+        textEn: "Checks rust-latest & Latest release assets directly on github.com first (zero API rate limits), streams the APK with SHA-256 verification, and launches Android PackageInstaller."
+      }
+    ]
+  },
+  {
+    version: "2.0.2-rs",
+    code: 302,
+    date: "06 декабря 2026",
+    tag: "Релиз",
+    tagType: "major",
     title: "Публикация SonoraRust в GitHub + Универсальный экспорт и импорт (треки, иконки для треков без обложек, статистика и настройки)",
     titleEn: "GitHub Publication + Universal Export & Import (Tracks, Missing Covers Pack, Stats & Settings)",
     summary:

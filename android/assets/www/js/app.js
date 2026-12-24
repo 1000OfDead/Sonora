@@ -60,7 +60,8 @@
     crossfeed: 0,
     limiterEnabled: true,
     autoCheckUpdates: true,
-    updateSource: "https://raw.githubusercontent.com/1000OfDead/Sonora/rust/update-rust.json",
+    updateSource: "1000OfDead/Sonora",
+    otaRustReadyV2: true,
     appIcon: "classic", // classic | scarlet | emerald | gold
     folderFilterMode: "off", // off | blacklist | whitelist
     folderBlacklist: [],
@@ -143,12 +144,16 @@
     typeof mergedPrefs.limiterEnabled === "boolean"
       ? mergedPrefs.limiterEnabled
       : true;
-  if (
+  if (!savedPrefs || !savedPrefs.otaRustReadyV2) {
+    mergedPrefs.autoCheckUpdates = true;
+    mergedPrefs.updateSource = "1000OfDead/Sonora";
+    mergedPrefs.otaRustReadyV2 = true;
+    saveJson(STORAGE_KEYS.PREFS, mergedPrefs);
+  } else if (
     !mergedPrefs.updateSource ||
-    mergedPrefs.updateSource === "1000OfDead/Sonora"
+    String(mergedPrefs.updateSource).includes("1000OfDead/Sonora")
   ) {
-    mergedPrefs.updateSource =
-      "https://raw.githubusercontent.com/1000OfDead/Sonora/rust/update-rust.json";
+    mergedPrefs.updateSource = "1000OfDead/Sonora";
   }
   if (window.SonoraI18n && typeof window.SonoraI18n.setLanguage === "function") {
     window.SonoraI18n.setLanguage(mergedPrefs.language);

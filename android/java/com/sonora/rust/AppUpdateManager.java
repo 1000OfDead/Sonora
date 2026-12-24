@@ -43,7 +43,7 @@ import javax.net.ssl.HttpsURLConnection;
  */
 public class AppUpdateManager {
 
-    public static final String DEFAULT_GITHUB_REPO = "https://raw.githubusercontent.com/1000OfDead/Sonora/rust/update-rust.json";
+    public static final String DEFAULT_GITHUB_REPO = "1000OfDead/Sonora";
     private static final String USER_AGENT = "SonoraPlayer-Updater/1.9 (Android)";
     private static final long STALE_APK_MAX_AGE_MS = 12L * 60L * 60L * 1000L; // 12 hours
     private static final long MAX_APK_BYTES = 120L * 1024L * 1024L;
@@ -224,10 +224,14 @@ public class AppUpdateManager {
                         : DEFAULT_GITHUB_REPO;
 
                 JSONObject manifest = null;
-                if (src.startsWith("https://")) {
+                if (src.startsWith("https://")
+                        && !src.contains("raw.githubusercontent.com/1000OfDead/Sonora/")
+                        && !src.contains("github.com/1000OfDead/Sonora")) {
                     manifest = fetchCustomManifest(src);
                 } else {
-                    String cleanRepo = sanitizeGithubRepo(src);
+                    String cleanRepo = src.contains("1000OfDead/Sonora")
+                            ? DEFAULT_GITHUB_REPO
+                            : sanitizeGithubRepo(src);
                     manifest = fetchGithubReleaseManifest(cleanRepo);
                 }
 
@@ -501,61 +505,69 @@ public class AppUpdateManager {
 
     private JSONObject fetchGithubReleaseManifest(String ownerRepo) {
         long bust = System.currentTimeMillis() / 30000L;
-        // 1. Zero-rate-limit GitHub Releases latest asset download
-        try {
-            String assetUrl = "https://github.com/" + ownerRepo + "/releases/latest/download/update.json?cb=" + bust;
-            String txt = fetchHttpsText(assetUrl, 6000, 8000);
-            if (txt != null && txt.trim().startsWith("{")) {
-                JSONObject m = new JSONObject(txt);
-                if (!m.optString("apkUrl", "").isEmpty()) return m;
-            }
-        } catch (Exception ignored) {}
+        String[] directJsonUrls = new String[]{
+                // 1. Dedicated zero-rate-limit rolling release tag for SonoraRust (github.com — never blocked by raw CDN)
+                "https://github.com/" + ownerRepo + "/releases/download/rust-latest/update-rust.json?cb=" + bust,
+                // 2. Zero-rate-limit Latest release asset download (github.com)
+                "https://github.com/" + ownerRepo + "/releases/latest/download/update-rust.json?cb=" + bust,
+                // 3. Raw GitHub branches (main/SonoraRust & rust)
+                "https://raw.githubusercontent.com/" + ownerRepo + "/main/SonoraRust/update-rust.json?cb=" + bust,
+                "https://raw.githubusercontent.com/" + ownerRepo + "/rust/update-rust.json?cb=" + bust
+        };
 
-        // 2. Zero-rate-limit raw.githubusercontent.com main branch update.json
-        try {
-            String rawUrl = "https://raw.githubusercontent.com/" + ownerRepo + "/main/update.json?cb=" + bust;
-            String txt = fetchHttpsText(rawUrl, 6000, 8000);
-            if (txt != null && txt.trim().startsWith("{")) {
-                JSONObject m = new JSONObject(txt);
-                if (!m.optString("apkUrl", "").isEmpty()) return m;
-            }
-        } catch (Exception ignored) {}
+        for (String url : directJsonUrls) {
+            try {
+                String txt = fetchHttpsText(url, 6000, 8000);
+                if (txt != null && txt.trim().startsWith("{")) {
+                    JSONObject m = new JSONObject(txt);
+                    String apk = m.optString("apkUrl", "");
+                    if (!apk.isEmpty()) return m;
+                }
+            } catch (Exception ignored) {}
+        }
 
-        // 3. Fallback: GitHub REST API /releases/latest
+        // 4. Fallback: GitHub REST API /releases (find newest SonoraRust release asset)
         try {
-            String apiUrl = "https://api.github.com/repos/" + ownerRepo + "/releases/latest";
+            String apiUrl = "https://api.github.com/repos/" + ownerRepo + "/releases?per_page=12";
             String txt = fetchHttpsText(apiUrl, 7000, 9000);
-            if (txt != null && txt.trim().startsWith("{")) {
-                JSONObject rel = new JSONObject(txt);
-                String tag = rel.optString("tag_name", "").replaceFirst("^v", "");
-                String name = rel.optString("name", "Sonora v" + tag);
-                String body = rel.optString("body", "");
-                String publishedAt = rel.optString("published_at", "");
-                JSONArray assets = rel.optJSONArray("assets");
-                String apkUrl = "";
-                long apkSize = 0L;
-                if (assets != null) {
-                    for (int i = 0; i < assets.length(); i++) {
-                        JSONObject a = assets.optJSONObject(i);
-                        if (a == null) continue;
-                        String aName = a.optString("name", "");
-                        if (aName.toLowerCase(Locale.US).endsWith(".apk")) {
-                            apkUrl = a.optString("browser_download_url", "");
-                            apkSize = a.optLong("size", 0L);
-                            break;
+            if (txt != null && txt.trim().startsWith("[")) {
+                JSONArray rels = new JSONArray(txt);
+                for (int r = 0; r < rels.length(); r++) {
+                    JSONObject rel = rels.optJSONObject(r);
+                    if (rel == null || rel.optBoolean("draft", false)) continue;
+                    String rawTag = rel.optString("tag_name", "");
+                    if ("rust-latest".equalsIgnoreCase(rawTag)) continue;
+                    JSONArray assets = rel.optJSONArray("assets");
+                    String apkUrl = "";
+                    long apkSize = 0L;
+                    if (assets != null) {
+                        for (int i = 0; i < assets.length(); i++) {
+                            JSONObject a = assets.optJSONObject(i);
+                            if (a == null) continue;
+                            String aName = a.optString("name", "");
+                            String lower = aName.toLowerCase(Locale.US);
+                            if (lower.endsWith(".apk") && lower.contains("rust")) {
+                                apkUrl = a.optString("browser_download_url", "");
+                                apkSize = a.optLong("size", 0L);
+                                break;
+                            }
                         }
                     }
-                }
-                if (!apkUrl.isEmpty()) {
-                    JSONObject m = new JSONObject();
-                    m.put("versionName", tag);
-                    m.put("versionCode", inferVersionCodeFromBodyOrSemver(body, tag));
-                    m.put("title", name);
-                    m.put("summary", body.length() > 360 ? body.substring(0, 360) + "…" : body);
-                    m.put("apkUrl", apkUrl);
-                    m.put("sizeBytes", apkSize);
-                    m.put("publishedAt", publishedAt);
-                    return m;
+                    if (!apkUrl.isEmpty()) {
+                        String tag = rawTag.replaceFirst("^v", "");
+                        String name = rel.optString("name", "SonoraRust v" + tag);
+                        String body = rel.optString("body", "");
+                        String publishedAt = rel.optString("published_at", "");
+                        JSONObject m = new JSONObject();
+                        m.put("versionName", tag);
+                        m.put("versionCode", inferVersionCodeFromBodyOrSemver(body, tag));
+                        m.put("title", name);
+                        m.put("summary", body.length() > 360 ? body.substring(0, 360) + "…" : body);
+                        m.put("apkUrl", apkUrl);
+                        m.put("sizeBytes", apkSize);
+                        m.put("publishedAt", publishedAt);
+                        return m;
+                    }
                 }
             }
         } catch (Exception ignored) {}
@@ -593,12 +605,15 @@ public class AppUpdateManager {
     private static long inferVersionCodeFromSemver(String semver) {
         try {
             String[] p = semver.replaceFirst("^v", "").split("\\.");
-            if (p.length == 3) {
-                int maj = Integer.parseInt(p[0]);
-                int min = Integer.parseInt(p[1]);
-                int pat = Integer.parseInt(p[2]);
+            if (p.length >= 3) {
+                int maj = Integer.parseInt(p[0].replaceAll("\\D", ""));
+                int min = Integer.parseInt(p[1].replaceAll("\\D", ""));
+                int pat = Integer.parseInt(p[2].replaceAll("\\D", ""));
+                if (maj >= 2) {
+                    return 300L + (maj - 2) * 1000L + min * 100L + pat; // 2.0.3-rs -> 303
+                }
                 if (maj == 1 && min == 9) {
-                    return 190L + pat; // 1.9.19 -> 209, 1.9.20 -> 210
+                    return 190L + pat;
                 }
             }
         } catch (Exception ignored) {}

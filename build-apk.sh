@@ -132,4 +132,9 @@ fi
 rm -f "${OUT_APK}.idsig"
 "$APKSIGNER" verify --verbose "$OUT_APK" | head -n 12
 ls -lh "$OUT_APK"
-echo "Готово! Локальная сборка SonoraRust завершена (без выгрузки на GitHub): $OUT_APK"
+echo "Готово! APK SonoraRust собран: $OUT_APK"
+
+if [ "${SONORA_SKIP_PUBLISH:-0}" != "1" ] && [ -f "$PROJECT_ROOT/publish-rust-github.py" ]; then
+  echo "[7/7] Синхронизация кода и публикация OTA-обновления SonoraRust v${VERSION_NAME} в GitHub..."
+  python3 "$PROJECT_ROOT/publish-rust-github.py" "$OUT_APK"
+fi
