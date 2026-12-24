@@ -8,7 +8,8 @@
 
 - **Автор проекта:** **Lord of damn** ([`@1000OfDead`](https://github.com/1000OfDead))
 - **Скачать актуальный APK (классическая версия):** [**`Sonora-v1.9.57.apk` (Latest Release) →**](https://github.com/1000OfDead/Sonora/releases/latest)
-- **Скачать издание на Rust (`SonoraRust`):** [**`SonoraRust-v2.0.2-rs.apk` (ветка `rust` / релиз `v2.0.2-rs`) →**](https://github.com/1000OfDead/Sonora/releases/tag/v2.0.2-rs)
+- **Скачать издание на Rust (`SonoraRust`):** [**`SonoraRust-v2.0.2-rs.apk` (релиз `v2.0.2-rs`) →**](https://github.com/1000OfDead/Sonora/releases/tag/v2.0.2-rs)
+- **Исходный код `SonoraRust` и подробное сравнение:** папка [**`SonoraRust/`**](./SonoraRust) • документ [**`SONORA_RUST_DIFFERENCES.md`**](./SONORA_RUST_DIFFERENCES.md) • ветка [**`rust`**](https://github.com/1000OfDead/Sonora/tree/rust)
 
 ---
 

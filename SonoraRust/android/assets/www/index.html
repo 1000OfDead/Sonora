@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Sonora Rust — Гибридный Офлайн Плеер</title>
+  <link id="app-favicon" rel="icon" type="image/png" href="img/logo.png" />
+  <link rel="stylesheet" href="css/styles.css?v=302" />
+</head>
+<body>
+  <!-- Матрицы цветокоррекции (Дальтонизация LMS) для обложек и фоновых картинок -->
+  <svg width="0" height="0" style="position:absolute;width:0;height:0;pointer-events:none;overflow:hidden" aria-hidden="true">
+    <defs>
+      <filter id="sonora-cb-protanopia" color-interpolation-filters="sRGB">
+        <feColorMatrix type="matrix" values="0.88 0.12 0 0 0  0.36 0.64 0 0 0  -0.24 0.24 1 0 0  0 0 0 1 0" />
+      </filter>
+      <filter id="sonora-cb-deuteranopia" color-interpolation-filters="sRGB">
+        <feColorMatrix type="matrix" values="1 0 0 0 0  0.28 0.72 0 0 0  -0.30 0.30 1 0 0  0 0 0 1 0" />
+      </filter>
+      <filter id="sonora-cb-tritanopia" color-interpolation-filters="sRGB">
+        <feColorMatrix type="matrix" values="1 0.18 -0.18 0 0  0 0.82 0.18 0 0  0 -0.16 1.16 0 0  0 0 0 1 0" />
+      </filter>
+    </defs>
+  </svg>
+  <div id="app-shell">
+    <div id="theme-wallpaper-layer" aria-hidden="true"></div>
+    <main id="tabs-viewport">
+      <!-- ==================== РАЗДЕЛЫ МЕДИАТЕКИ (ТРЕКИ / ПАПКИ / ИСПОЛНИТЕЛИ) ==================== -->
+      <section id="tab-library" class="tab-panel active">
+        <header class="page-header">
+          <div class="page-title-row">
+            <div class="title-with-count">
+              <span id="library-page-title" class="page-title">Все треки</span>
+              <span id="library-count-badge" class="muted-badge">4 трека</span>
+            </div>
+            <button id="btn-toggle-select-mode" class="select-mode-btn" title="Выделить треки или папки">
+              <span class="inline-vec-icon" style="margin-right:4px;"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><polyline points="9 12 11.2 14.2 15.5 9.8"/></svg></span>Выбрать
+            </button>
+          </div>
+
+          <!-- Панель групповых действий при выделении треков и папок -->
+          <div id="bulk-action-bar" class="bulk-action-bar">
+            <div class="bulk-top-row">
+              <span id="bulk-selected-count" class="bulk-count">Выбрано: 0</span>
+              <div class="bulk-top-btns">
+                <button id="btn-bulk-select-all" class="pill-btn">Выбрать все</button>
+                <button id="btn-bulk-cancel" class="pill-btn">Отмена</button>
+              </div>
+            </div>
+            <div class="bulk-tools-row">
+              <button id="btn-bulk-edit" class="bulk-tool-btn" title="Общее редактирование и обложка">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg><small>Обложка/Теги</small>
+              </button>
+              <button id="btn-bulk-move" class="bulk-tool-btn" title="Переместить в другую папку">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><path d="M12 11v6"/><polyline points="9.5 14.5 12 17 14.5 14.5"/></svg><small>В папку</small>
+              </button>
+              <button id="btn-bulk-fav" class="bulk-tool-btn" title="Добавить в избранное">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M12 21.15l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.34L12 21.15z"/></svg><small>Избранное</small>
+              </button>
+              <button id="btn-bulk-playlist" class="bulk-tool-btn" title="В плейлист или очередь">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="15" y2="18"/><path d="M19 15v6M16 18h6"/></svg><small>Плейлист</small>
+              </button>
+              <button id="btn-bulk-delete" class="bulk-tool-btn danger" title="Удалить выбранные">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg><small>Удалить</small>
+              </button>
+            </div>
+          </div>
+
+          <!-- 1. Плашка очереди (на месте старого поиска; нажатие открывает список очередей) -->
+          <div id="queue-header-bar" class="queue-header-bar">
+            <button id="btn-open-queues-modal" class="qhb-main-btn" type="button" title="Открыть список запущенных очередей">
+              <span class="qhb-icon">☰</span>
+              <span class="qhb-texts">
+                <span id="qhb-title" class="qhb-title">Очередь: Все треки</span>
+                <span id="qhb-sub" class="qhb-sub">Нажмите для выбора очереди</span>
+              </span>
+              <span id="qhb-count-pill" class="qhb-count-pill">1 ▾</span>
+            </button>
+            <button id="btn-toggle-queue-view" class="qhb-view-btn" type="button" title="Показать треки текущей очереди">
+              Треки
+            </button>
+          </div>
+
+          <!-- 2. Поиск + кнопка быстрого перехода в Настройки → Файлы (Импорт / Скан) -->
+          <div id="library-search-row" class="search-sort-row">
+            <input id="lib-search-input" type="search" class="search-box" placeholder="Поиск треков, папок, исполнителей..." />
+            <button id="btn-jump-import-scan" class="lib-import-jump-btn" type="button" title="Перейти в Настройки → Файлы к сканированию и импорту">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                <line x1="12" y1="11" x2="12" y2="17"/>
+                <line x1="9" y1="14" x2="15" y2="14"/>
+              </svg>
+              <span>Импорт</span>
+            </button>
+          </div>
+
+          <!-- 3. Единая строка: Вкладки Медиатеки (слева) + Кнопка выбора сортировки (справа) -->
+          <div id="library-filter-sort-row" class="library-filter-sort-row">
+            <div id="library-seg-bar" class="library-seg-bar">
+              <button type="button" class="lib-seg-btn active" data-filter="all">Все треки</button>
+              <button type="button" class="lib-seg-btn" data-filter="folders"><span class="inline-vec-icon" style="margin-right:3px;"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>Папки</button>
+              <button type="button" class="lib-seg-btn" data-filter="artists"><span class="inline-vec-icon" style="margin-right:3px;"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>Исполнители</button>
+            </div>
+
+            <button type="button" id="btn-open-sort-menu" class="sort-picker-btn" title="Выбрать сортировку">
+              <span class="sort-picker-left">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M11 5h10M11 9h7M11 13h4"/>
+                  <path d="M3 17l3 3 3-3"/>
+                  <path d="M6 18V4"/>
+                </svg>
+                <span id="sort-current-label" class="sort-picker-value">А–Я ↑</span>
+              </span>
+              <span class="sort-picker-caret" aria-hidden="true">▾</span>
+            </button>
+          </div>
+        </header>
+
+        <div id="library-list-container" class="scroll-body"></div>
+      </section>
+
+      <!-- ==================== ВКЛАДКА 2: ПЛЕЕР (стиль и кнопки v1.4.0 + компоновка по образцу) ==================== -->
+      <section id="tab-player" class="tab-panel">
+        <div id="np-ambient-glow"></div>
+
+        <!-- Верхняя шапка Sonora v1.4.0 -->
+        <header class="np-top-bar">
+          <div class="np-top-left-pills">
+            <div class="np-brand-pill">
+              <span class="np-brand-dot"></span>
+              <span>SONORA OFFLINE</span>
+            </div>
+            <button id="np-audio-device-badge" class="np-audio-device-badge" type="button" style="display:none" title="Устройство вывода звука"></button>
+          </div>
+          <div class="np-top-right-actions">
+            <span id="np-sleep-badge" class="np-sleep-badge"></span>
+            <span id="np-ab-badge" class="np-sleep-badge" style="display:none"></span>
+            <button id="np-more-btn" class="icon-btn" type="button" title="Опции трека">⋮</button>
+          </div>
+        </header>
+
+        <!-- Крупная обложка / Караоке-сцена синхронного текста и эквалайзер-визуализатор -->
+        <div id="np-center-stage" class="np-center-stage">
+          <div id="artwork-stage" title="Долгое нажатие — быстрая смена обложки"></div>
+          <div id="np-lyrics-stage" class="np-lyrics-stage" style="display:none" aria-label="Синхронный текст песни">
+            <div class="np-lyr-toolbar">
+              <div class="np-lyr-meta-left">
+                <span id="np-lyr-mode-pill" class="np-lyr-mode-pill">● LRC</span>
+                <span id="np-lyr-source-label" class="np-lyr-source-label"></span>
+              </div>
+              <div class="np-lyr-actions-right">
+                <button id="np-lyr-off-minus" type="button" class="np-lyr-mini-btn" title="Сдвинуть текст раньше (-0.5 сек)">−0.5с</button>
+                <button id="np-lyr-off-badge" type="button" class="np-lyr-off-badge" style="display:none" title="Нажмите, чтобы сбросить сдвиг в 0.0с">0.0с</button>
+                <button id="np-lyr-off-plus" type="button" class="np-lyr-mini-btn" title="Сдвинуть текст позже (+0.5 сек)">+0.5с</button>
+                <button id="np-lyr-open-studio" type="button" class="np-lyr-mini-btn accent" title="Найти текст онлайн, подогнать по длине или настучать тайминги">Синхр. ⋯</button>
+              </div>
+            </div>
+            <div id="np-lyrics-scroll" class="np-lyrics-scroll"></div>
+          </div>
+          <div id="np-visualizer" class="np-visualizer"></div>
+        </div>
+
+        <!-- Название, исполнитель, альбом и плашка очереди v1.4.0 -->
+        <div class="np-info-block">
+          <div class="np-titles">
+            <div id="np-title">Midnight Neon Drive</div>
+            <div id="np-artist">Sonora Synth</div>
+            <div id="np-album">Night Horizons</div>
+            <button id="np-up-next-pill" class="np-up-next-pill" type="button" title="Нажмите, чтобы открыть текущую очередь">
+              Далее: —
+            </button>
+          </div>
+        </div>
+
+        <!-- Строка над полосой перемотки (компоновка за основу со скрина, родные кнопки и подписи v1.4.0):
+             Слева: ♥ Избранное, ⓘ Теги и обложка, ＋ В плейлист
+             Справа: Перемешать и Повтор всех / Повтор трека -->
+        <div class="np-mid-controls-row">
+          <div class="np-quick-actions">
+            <button id="np-btn-fav" class="icon-btn np-card-icon-btn" type="button" title="В избранное" aria-label="В избранное">
+              <svg id="np-fav-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
+              </svg>
+            </button>
+
+            <button id="np-btn-info" class="icon-btn np-card-icon-btn" type="button" title="Редактировать трек и обложку" aria-label="Теги и обложка">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9.5"/>
+                <line x1="12" y1="16" x2="12" y2="11.2"/>
+                <circle cx="12" cy="7.8" r="0.9" fill="currentColor"/>
+              </svg>
+            </button>
+
+            <button id="np-btn-add-pl" class="icon-btn np-card-icon-btn" type="button" title="Добавить в плейлист" aria-label="В плейлист">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="8" y1="6" x2="21" y2="6"/>
+                <line x1="8" y1="12" x2="21" y2="12"/>
+                <line x1="8" y1="18" x2="15" y2="18"/>
+                <path d="M3 6h.01M3 12h.01M3 18h.01"/>
+                <path d="M19 15v6M16 18h6"/>
+              </svg>
+            </button>
+
+            <button id="np-btn-lyrics" class="icon-btn np-card-icon-btn np-lyrics-toggle-btn" type="button" title="Показать текст песни (караоке)" aria-label="Текст песни" aria-pressed="false">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 6h16"/>
+                <path d="M4 11h11"/>
+                <path d="M4 16h8"/>
+                <circle cx="17.5" cy="16.5" r="2.5"/>
+                <path d="M20 16.5V10l2 .6"/>
+              </svg>
+              <span id="np-lyrics-dot" class="np-lyrics-dot" style="display:none"></span>
+            </button>
+          </div>
+
+          <div class="np-mode-row">
+            <button id="btn-repeat" class="np-circle-mode-btn active" type="button" title="Повтор всех" aria-label="Режим повтора">
+              <svg id="repeat-svg-all" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="17 2 21 6 17 10"/>
+                <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
+                <polyline points="7 22 3 18 7 14"/>
+                <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+              </svg>
+              <svg id="repeat-svg-one" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="display:none">
+                <polyline points="17 2 21 6 17 10"/>
+                <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
+                <polyline points="7 22 3 18 7 14"/>
+                <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+                <path d="M11 10.2L12.5 9v6" stroke-width="2.2"/>
+              </svg>
+            </button>
+
+            <button id="btn-reshuffle-fresh" class="np-circle-mode-btn reshuffle-circle-btn" type="button" style="display:none" title="Собрать новый случайный порядок очереди" aria-label="Перемешать заново">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/>
+                <circle cx="8.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/>
+                <circle cx="15.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/>
+                <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>
+                <circle cx="8.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/>
+                <circle cx="15.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/>
+              </svg>
+            </button>
+
+            <button id="btn-shuffle" class="np-circle-mode-btn" type="button" aria-pressed="false" title="Перемешать очередь (повторное нажатие вернёт исходный порядок)" aria-label="Перемешать">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="16 3 21 3 21 8"/>
+                <line x1="4" y1="20" x2="21" y2="3"/>
+                <polyline points="21 16 21 21 16 21"/>
+                <line x1="15" y1="15" x2="21" y2="21"/>
+                <line x1="4" y1="4" x2="9" y2="9"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Однострочная полоса перемотки с таймерами по бокам (стиль градиента Sonora v1.4.0) -->
+        <div class="np-seek-inline-row">
+          <span id="time-current" class="seek-inline-time">00:00</span>
+          <div id="seek-bar-area">
+            <div class="seek-rail">
+              <div id="seek-fill"></div>
+              <div id="seek-ab-range"></div>
+              <div id="seek-thumb"></div>
+            </div>
+          </div>
+          <span id="time-total" class="seek-inline-time right" title="Нажмите, чтобы переключить оставшееся время">01:04</span>
+        </div>
+
+        <!-- Всплывающий блок расширенной громкости Sonora v1.4.0 (-100 .. 0 .. 100 .. +100) -->
+        <div id="np-volume-popover" class="np-volume-popover" aria-hidden="true">
+          <div class="vol-top-row">
+            <span class="vol-label-left">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+              <span>Громкость</span>
+            </span>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <span id="vol-value-badge" class="vol-value-badge zone-normal">100</span>
+              <button id="btn-close-vol-popover" type="button" class="vol-close-mini" aria-label="Скрыть">✕</button>
+            </div>
+          </div>
+          <div class="vol-slider-wrap">
+            <button id="btn-vol-step-down" class="vol-step-btn" type="button" title="Тише">−</button>
+            <div class="vol-track-box">
+              <input id="vol-extended-slider" type="range" min="-100" max="200" step="1" value="100" aria-label="Громкость от -100 до +100" />
+              <div class="vol-ticks-row">
+                <button type="button" class="vol-tick" data-vol-jump="-100" style="--tick-pos:0">-100</button>
+                <button type="button" class="vol-tick" data-vol-jump="-50" style="--tick-pos:0.166667">-50</button>
+                <button type="button" class="vol-tick zero-mark" data-vol-jump="0" style="--tick-pos:0.333333">0</button>
+                <button type="button" class="vol-tick norm-mark" data-vol-jump="100" style="--tick-pos:0.666667">100</button>
+                <button type="button" class="vol-tick boost-mark" data-vol-jump="200" style="--tick-pos:1">+100</button>
+              </div>
+            </div>
+            <button id="btn-vol-step-up" class="vol-step-btn" type="button" title="Громче">+</button>
+          </div>
+        </div>
+
+        <!-- Главные кнопки управления: без шариков у перемотки/громкости/настроек, ±15с двойным треугольником, большая круглая Play -->
+        <div class="np-transport-row">
+          <button id="btn-vol-toggle" class="transport-plain-btn util-transport-btn" type="button" title="Громкость (-100 .. +100)" aria-label="Громкость">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="13 5 8 9 4 9 4 15 8 15 13 19 13 5"/>
+              <path d="M17.54 8.46a5 5 0 0 1 0 7.07"/>
+            </svg>
+            <span id="vol-mini-pill" class="vol-mini-pill" style="display:none">100</span>
+          </button>
+
+          <button id="btn-skip-back" class="transport-plain-btn skip-15-btn" type="button" title="Назад на 15 секунд" aria-label="Назад на 15 секунд">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+              <path d="M11.5 18V6L3 12l8.5 6zm9 0V6L12 12l8.5 6z"/>
+            </svg>
+          </button>
+
+          <button id="btn-prev" class="transport-plain-btn track-step-btn" type="button" aria-label="Предыдущий трек" title="Предыдущий трек">
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor">
+              <path d="M6 6h2.4v12H6V6zm3.8 6 9.2 6V6l-9.2 6z"/>
+            </svg>
+          </button>
+
+          <button id="btn-play-toggle" class="play-main-btn" type="button" aria-label="Воспроизвести">
+            <svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11-6.86a1 1 0 0 0 0-1.7l-11-6.86A1 1 0 0 0 8 5.14z"/></svg>
+          </button>
+
+          <button id="btn-next" class="transport-plain-btn track-step-btn" type="button" aria-label="Следующий трек" title="Следующий трек">
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor">
+              <path d="M5 18l9.2-6L5 6v12zM15.6 6v12H18V6h-2.4z"/>
+            </svg>
+          </button>
+
+          <button id="btn-skip-fwd" class="transport-plain-btn skip-15-btn" type="button" title="Вперёд на 15 секунд" aria-label="Вперёд на 15 секунд">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+              <path d="M3.5 18l8.5-6-8.5-6v12zm9 0l8.5-6-8.5-6v12z"/>
+            </svg>
+          </button>
+
+          <button id="btn-eq-quick" class="transport-plain-btn util-transport-btn" type="button" title="Эквалайзер и скорость" aria-label="Эквалайзер">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="4" y1="21" x2="4" y2="14"/>
+              <line x1="4" y1="10" x2="4" y2="3"/>
+              <line x1="12" y1="21" x2="12" y2="12"/>
+              <line x1="12" y1="8" x2="12" y2="3"/>
+              <line x1="20" y1="21" x2="20" y2="16"/>
+              <line x1="20" y1="12" x2="20" y2="3"/>
+              <line x1="2" y1="14" x2="6" y2="14"/>
+              <line x1="10" y1="8" x2="14" y2="8"/>
+              <line x1="18" y1="16" x2="22" y2="16"/>
+            </svg>
+          </button>
+        </div>
+      </section>
+
+      <!-- ==================== ВКЛАДКА МУЛЬТИПОИСКА И СКАЧИВАНИЯ (ПО ЦЕНТРУ ПАНЕЛИ) ==================== -->
+      <section id="tab-downloads" class="tab-panel">
+        <header class="page-header">
+          <div class="page-title-row">
+            <div class="title-with-count">
+              <span class="page-title">Скачать</span>
+            </div>
+            <span id="dl-net-status-pill" class="dl-net-pill online">
+              <span class="dl-net-dot"></span>
+              <span id="dl-net-status-text">TLS ✓</span>
+            </span>
+          </div>
+
+          <!-- Переключатель режима внутри вкладки «Скачать»: Онлайн-поиск / Из видео -->
+          <div id="dl-mode-seg-bar" class="settings-seg-bar dl-mode-seg-bar">
+            <button type="button" class="settings-seg-btn active" data-dl-mode="online">🌐 Онлайн-поиск</button>
+            <button type="button" class="settings-seg-btn" data-dl-mode="video">🎬 Из видео</button>
+          </div>
+
+          <div id="dl-online-header-wrap">
+            <!-- Фильтр по источникам: Единый поиск + YT Music + Spotify + отдельные базы + по ссылке -->
+            <div id="dl-platforms-bar" class="chips-scroll dl-platforms-bar">
+              <button type="button" class="dl-plat-chip active" data-dl-plat="all" data-base-label="🌐 Все">🌐 Все</button>
+              <button type="button" class="dl-plat-chip" data-dl-plat="ytmusic" data-base-label="▶ YT Music">▶ YT Music</button>
+              <button type="button" class="dl-plat-chip" data-dl-plat="hitmotop" data-base-label="🇷🇺 Hitmotop">🇷🇺 Hitmotop</button>
+              <button type="button" class="dl-plat-chip" data-dl-plat="spotify" data-base-label="🟢 Spotify">🟢 Spotify</button>
+              <button type="button" class="dl-plat-chip" data-dl-plat="bandcamp" data-base-label="🎸 Bandcamp">🎸 Bandcamp</button>
+              <button type="button" class="dl-plat-chip" data-dl-plat="archive" data-base-label="🏛 Archive.org">🏛 Archive.org</button>
+              <button type="button" class="dl-plat-chip" data-dl-plat="soundcloud" data-base-label="☁ SoundCloud">☁ SoundCloud</button>
+              <button type="button" class="dl-plat-chip" data-dl-plat="direct" data-base-label="🔗 По ссылке">🔗 По ссылке</button>
+            </div>
+
+            <!-- Поле единого умного поиска + живые автоподсказки -->
+            <div id="dl-search-form" class="dl-search-row">
+              <input id="dl-search-input" type="search" class="search-box" autocomplete="off" placeholder="Поиск по 5 базам (YT Music, Deltarune OST, Toby Fox, хиты)..." />
+              <button id="btn-dl-search-go" type="button" class="pill-btn accent dl-search-btn">Найти</button>
+            </div>
+            <div id="dl-suggest-bar" class="chips-scroll dl-suggest-bar" style="display:none;"></div>
+
+            <!-- Быстрые запросы (жанры / OST / FLAC) -->
+            <div id="dl-quick-genres" class="chips-scroll dl-quick-genres">
+              <button type="button" class="dl-quick-chip" data-quick-q="">🔥 Популярное</button>
+              <button type="button" class="dl-quick-chip" data-quick-q="Deltarune OST">🎮 Deltarune OST</button>
+              <button type="button" class="dl-quick-chip" data-quick-q="Synthwave">⚡ Synthwave</button>
+              <button type="button" class="dl-quick-chip" data-quick-q="Lofi chill">🌆 Lo-Fi</button>
+              <button type="button" class="dl-quick-chip" data-quick-q="OST FLAC">💎 Lossless FLAC</button>
+            </div>
+          </div>
+        </header>
+
+        <div id="downloads-scroll-body" class="scroll-body">
+          <div id="dl-preview-wrap"></div>
+
+          <!-- Блок универсальной проверки безопасности и скачивания треков и плейлистов по ссылке (внутри прокручиваемой области!) -->
+          <div id="dl-direct-box" class="dl-direct-box" style="display:none;">
+            <div class="dl-direct-hint" id="dl-direct-hint-text">
+              Вставьте ссылку на трек, <strong>плейлист</strong> или <strong>альбом</strong> из <strong>Spotify</strong> (<code>open.spotify.com</code>), <strong>Яндекс Музыки</strong> (<code>music.yandex.ru</code>), <strong>YouTube Music</strong>, <strong>SoundCloud</strong>, <strong>Bandcamp</strong>, <strong>Archive.org</strong> или прямую HTTPS-ссылку (<code>.mp3</code>, <code>.flac</code>, <code>.m4a</code>)
+            </div>
+            <div class="dl-search-row" style="margin-bottom:6px;">
+              <input id="dl-direct-url-input" type="url" class="search-box" placeholder="https://open.spotify.com/... или music.yandex.ru / YT Music" />
+              <button id="btn-dl-verify-url" type="button" class="pill-btn accent dl-search-btn">🛡 Открыть</button>
+            </div>
+            <div id="dl-ym-status-strip" class="dl-ym-status-strip"></div>
+            <div id="dl-direct-verdict" class="dl-direct-verdict"></div>
+          </div>
+
+          <div id="dl-active-tasks-wrap"></div>
+          <div id="dl-security-banner" class="dl-security-banner">
+            <span class="dl-sec-shield">🛡</span>
+            <div class="dl-sec-texts">
+              <div class="dl-sec-title" id="dl-sec-banner-title">Мультипоиск по 5 источникам • Предпрослушивание + Защита</div>
+              <div class="dl-sec-sub" id="dl-sec-banner-sub">Прямая проверка заголовка аудио (<strong>MP3</strong>, <strong>FLAC</strong>, <strong>M4A</strong>, <strong>OGG</strong>). <strong>Hitmotop</strong>, <strong>Bandcamp</strong>, <strong>Archive.org</strong> и <strong>Яндекс Музыка</strong> работают в РФ без VPN; для <strong>YouTube Music</strong>, <strong>Spotify</strong> и <strong>SoundCloud</strong> в РФ может потребоваться VPN.</div>
+            </div>
+          </div>
+          <div id="dl-results-wrap"></div>
+          <details id="dl-legal-disclaimer" class="dl-legal-spoiler">
+            <summary>Правовая сноска и ответственность • GNU GPL v3.0</summary>
+            <div class="dl-legal-spoiler-body">
+              <div style="margin-bottom:6px;">Sonora не хранит и не размещает аудиофайлы на своих серверах — поиск работает локально как клиентский браузер по запросу пользователя.</div>
+              <div style="margin-bottom:6px;">Инструмент предназначен для личного некоммерческого использования свободных и разрешённых материалов. Пользователь самостоятельно отвечает за соблюдение авторских прав и правил сторонних площадок.</div>
+              <div>Распространяется «КАК ЕСТЬ» (AS IS) без гарантий по лицензии <strong>GNU GPL v3.0</strong> • Copyright © 2026 <strong>Lord of damn (1000OfDead)</strong>.</div>
+            </div>
+          </details>
+        </div>
+
+        <div id="video-extract-scroll-body" class="scroll-body" style="display:none;"></div>
+      </section>
+
+      <!-- ==================== ВКЛАДКА ПЛЕЙЛИСТЫ ==================== -->
+      <section id="tab-playlists" class="tab-panel">
+        <header class="page-header">
+          <div class="page-title-row">
+            <span class="page-title">Плейлисты</span>
+          </div>
+        </header>
+        <div id="playlists-container" class="scroll-body"></div>
+      </section>
+
+      <!-- ==================== ВКЛАДКА НАСТРОЙКИ И ВЕРСИИ ==================== -->
+      <section id="tab-settings" class="tab-panel">
+        <header class="page-header">
+          <div class="page-title-row">
+            <div class="title-with-count">
+              <span class="page-title">Настройки</span>
+              <span class="muted-badge">v1.9.56</span>
+            </div>
+            <div id="settings-header-lang-switch" class="settings-lang-pill" role="group" aria-label="Язык интерфейса">
+              <button type="button" class="settings-lang-pill-btn active" data-set-lang="ru" title="Русский язык">RU</button>
+              <button type="button" class="settings-lang-pill-btn" data-set-lang="en" title="English language">EN</button>
+            </div>
+          </div>
+
+          <!-- Плашка «О нас» (Lord of damn × Агент Arena.ai × arena.ai) -->
+          <button id="btn-open-about-us" class="about-us-banner" type="button" title="О нас — создатели Sonora и платформа Arena.ai">
+            <div class="aub-avatar" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+                <path d="M12 2.5L14.65 9.35L21.5 12L14.65 14.65L12 21.5L9.35 14.65L2.5 12L9.35 9.35Z"/>
+              </svg>
+            </div>
+            <div class="aub-texts">
+              <span class="aub-title">О нас • Lord of damn × Arena.ai</span>
+              <span class="aub-sub">Создатели Sonora и платформа arena.ai</span>
+            </div>
+            <span class="aub-pill">Открыть ›</span>
+          </button>
+
+          <div class="settings-seg-bar">
+            <button class="settings-seg-btn active" data-subtab="appearance">Темы</button>
+            <button class="settings-seg-btn" data-subtab="files">Файлы</button>
+            <button class="settings-seg-btn" data-subtab="audio">Звук</button>
+            <button class="settings-seg-btn" data-subtab="changelog">Версии<span id="ota-subtab-dot" class="ota-dot" style="display:none"></span></button>
+          </div>
+        </header>
+        <div id="settings-content" class="scroll-body"></div>
+      </section>
+    </main>
+
+    <!-- Плавающий мини-плеер -->
+    <div id="mini-player">
+      <div id="mini-cover"></div>
+      <div class="mini-meta">
+        <div id="mini-title">Midnight Neon Drive</div>
+        <div id="mini-artist">Sonora Synth</div>
+      </div>
+      <button id="mini-play-btn" class="icon-btn" aria-label="Пауза/Старт"></button>
+      <button id="mini-next-btn" class="icon-btn" aria-label="Следующий">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+      </button>
+      <button id="mini-close-btn" class="icon-btn mini-close-x" title="Остановить воспроизведение" aria-label="Остановить">✕</button>
+      <div id="mini-progress-bar"><div id="mini-progress-fill"></div></div>
+    </div>
+
+    <!-- Нижняя навигация Sonora v1.4.0 (оригинальные иконки и подписи + «Скачать» ровно посередине, №3 из 5):
+         1. Медиатека (слева) -> 2. Плеер -> 3. Скачать (посередине) -> 4. Плейлисты -> 5. Настройки -->
+    <nav id="bottom-nav">
+      <button class="bottom-nav-btn active" data-nav-target="library">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        <span>Медиатека</span>
+      </button>
+
+      <button class="bottom-nav-btn" data-nav-target="player">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3a9 9 0 0 1 9 9"/></svg>
+        <span>Плеер</span>
+      </button>
+
+      <!-- №3 из 5 (РОВНО ПОСЕРЕДИНЕ): Скачать треки -->
+      <button class="bottom-nav-btn" data-nav-target="downloads">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="7 10 12 15 17 10"/>
+          <line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        <span>Скачать</span>
+        <span id="nav-dl-active-badge" class="nav-dl-active-badge" style="display:none">0</span>
+      </button>
+
+      <button class="bottom-nav-btn" data-nav-target="playlists">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="15" y2="18"/><path d="M3 6h.01M3 12h.01M3 18h.01"/><path d="M19 15v6M16 18h6"/></svg>
+        <span>Плейлисты</span>
+      </button>
+
+      <button class="bottom-nav-btn" data-nav-target="settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>Настройки</span>
+        <span id="nav-ota-badge" class="nav-dl-active-badge ota-nav-badge" style="display:none">↑</span>
+      </button>
+    </nav>
+
+    <!-- Центрированное модальное окно (смена и обрезка обложки с ✓ галочкой, меню трека, очереди, эквалайзер) -->
+    <div id="center-modal-overlay" class="center-modal-overlay">
+      <div id="center-modal-card" class="center-modal-card"></div>
+    </div>
+
+    <div id="sonora-toast"></div>
+    <input id="browser-file-input" type="file" accept="audio/*" multiple style="display:none" />
+    <input id="cover-file-input" type="file" accept="image/*" style="display:none" />
+    <input id="video-extract-file-input" type="file" accept="video/*" style="display:none" />
+    <input id="lyrics-file-input" type="file" accept=".lrc,.txt,text/plain" style="display:none" />
+  </div>
+
+  <!-- Боковая карточка только для десктопного браузерного превью -->
+  <aside class="desktop-preview-badge">
+    <div class="dpb-title">
+      <img id="dpb-app-logo" src="img/logo.png" alt="Sonora Rust" />
+      <span>🦀 Sonora Rust v2.0.2-rs</span>
+    </div>
+    <div class="dpb-desc">
+      Сборка <strong>SonoraRust-v2.0.2-rs.apk</strong>: 10-полосный Студийный Rust DSP + универсальный перенос треков, иконок, статистики и настроек!
+    </div>
+    <a href="/SonoraRust-v2.0.2-rs.apk" download="SonoraRust-v2.0.2-rs.apk" class="dpb-download-btn">
+      ⬇ Скачать SonoraRust-v2.0.2-rs.apk
+    </a>
+    <div class="dpb-keys">
+      <div><kbd>Space</kbd> — Старт / Пауза</div>
+      <div><kbd>←</kbd> / <kbd>→</kbd> — Перемотка ±15 сек</div>
+      <div><kbd>Долгое нажатие</kbd> — Мультивыбор</div>
+    </div>
+  </aside>
+
+  <script src="js/changelog.js?v=302"></script>
+  <script src="js/themes.js?v=302"></script>
+  <script src="js/audio.js?v=302"></script>
+  <script src="js/i18n.js?v=302"></script>
+  <script src="js/backup.js?v=302"></script>
+  <script src="js/app.js?v=302"></script>
+</body>
+</html>

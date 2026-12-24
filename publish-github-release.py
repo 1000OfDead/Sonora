@@ -33,6 +33,8 @@ EXCLUDED_DIRS = {
     "dist",
     "node_modules",
     "out",
+    "target",
+    "native-libs",
 }
 EXCLUDED_EXTS = {
     ".jks",
@@ -41,6 +43,7 @@ EXCLUDED_EXTS = {
     ".idsig",
     ".pyc",
     ".pyo",
+    ".so",
 }
 EXCLUDED_NAMES = {
     ".git-credentials",
@@ -128,6 +131,23 @@ def collect_project_files(extra_files=None):
     if extra_files:
         for rel_path, (raw, mode) in extra_files.items():
             collected[rel_path] = (raw, mode)
+
+    # Also mirror /home/user/SonoraRust into SonoraRust/ on main so both editions
+    # are directly visible in the default branch of 1000OfDead/Sonora
+    rust_dir = "/home/user/SonoraRust"
+    if os.path.isdir(rust_dir):
+        for root, dirs, files in os.walk(rust_dir):
+            dirs[:] = sorted(d for d in dirs if d not in EXCLUDED_DIRS)
+            for fname in sorted(files):
+                full_path = os.path.join(root, fname)
+                sub_rel = os.path.relpath(full_path, rust_dir).replace(os.sep, "/")
+                if not should_include_file(sub_rel):
+                    continue
+                with open(full_path, "rb") as rf:
+                    raw = rf.read()
+                is_exec = fname.endswith(".sh") or os.access(full_path, os.X_OK)
+                mode = "100755" if fname.endswith(".sh") else ("100755" if is_exec and fname.endswith(".py") else "100644")
+                collected[f"SonoraRust/{sub_rel}"] = (raw, mode)
 
     return collected
 
@@ -279,7 +299,10 @@ def main():
             ver_name,
             ver_code,
             extra_files=extra,
-            custom_message=f"feat(open-source): publish full Sonora v{ver_name} source code (GPL-3.0)",
+            custom_message=os.environ.get(
+                "SONORA_COMMIT_MSG",
+                f"feat(open-source): publish full Sonora v{ver_name} + SonoraRust source code (GPL-3.0)",
+            ),
         )
         return
 

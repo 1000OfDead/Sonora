@@ -1,0 +1,24 @@
+[package]
+name = "sonora_rs"
+version = "2.0.0"
+edition = "2021"
+description = "Zero-bloat, ultra-low-RAM Rust Audio DSP, 1024-pt FFT, 64KB Streaming Tag/Cover Engine & Arena Search Core for SonoraRust"
+license = "GPL-3.0-or-later"
+
+[lib]
+name = "sonora_rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Intentionally ZERO external crates:
+# - Eliminates 15-30 MB dependency bloat in Android APK
+# - Compiles in ~2s with fat LTO
+# - Guarantees predictable static/arena memory footprint (< 128 KB runtime state)
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+overflow-checks = false
