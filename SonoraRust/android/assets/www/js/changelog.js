@@ -2,18 +2,40 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "2.0.3-rs";
-window.SONORA_BUILD_NUMBER = 303;
-window.SONORA_REAL_BUILD_COUNT = 4;
+window.SONORA_APP_VERSION = "2.0.4-rs";
+window.SONORA_BUILD_NUMBER = 304;
+window.SONORA_REAL_BUILD_COUNT = 5;
 window.SONORA_RELEASE_DATE = "06.12.2026";
 
 window.SONORA_CHANGELOG = [
   {
-    version: "2.0.3-rs",
-    code: 303,
+    version: "2.0.4-rs",
+    code: 304,
     date: "06 декабря 2026",
     tag: "Sonora Rust",
     tagType: "current",
+    title: "Исправление зависания при запуске после миграции настроек OTA",
+    titleEn: "Startup Freeze Fix in OTA Preferences Migration",
+    summary:
+      "Устранён сбой инициализации интерфейса при старте SonoraRust (вызов несуществующей обёртки saveJson при первичной записи флага автообновления в localStorage).",
+    summaryEn:
+      "Fixed startup UI freeze in SonoraRust caused by an undefined saveJson call during initial OTA preference migration.",
+    changes: [
+      {
+        type: "fixed",
+        label: "Мгновенный запуск интерфейса без зависания",
+        text: "Запись настроек миграции OTA переведена напрямую на безопасный вызов localStorage.setItem, проверена полная загрузка всех вкладок и модуля автообновления.",
+        labelEn: "Clean Startup Initialization",
+        textEn: "Switched OTA migration persistence to safe localStorage.setItem and verified full runtime boot across all tabs."
+      }
+    ]
+  },
+  {
+    version: "2.0.3-rs",
+    code: 303,
+    date: "06 декабря 2026",
+    tag: "OTA",
+    tagType: "major",
     title: "Полноценное внутриприложенческое скачивание и установка обновлений (OTA) как в стандартной Sonora",
     titleEn: "Full In-App OTA Update Downloading & Self-Installation Like Mainline Sonora",
     summary:

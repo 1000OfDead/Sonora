@@ -148,7 +148,9 @@
     mergedPrefs.autoCheckUpdates = true;
     mergedPrefs.updateSource = "1000OfDead/Sonora";
     mergedPrefs.otaRustReadyV2 = true;
-    saveJson(STORAGE_KEYS.PREFS, mergedPrefs);
+    try {
+      localStorage.setItem(STORAGE_KEYS.PREFS, JSON.stringify(mergedPrefs));
+    } catch (_) {}
   } else if (
     !mergedPrefs.updateSource ||
     String(mergedPrefs.updateSource).includes("1000OfDead/Sonora")
