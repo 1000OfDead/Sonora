@@ -2,18 +2,47 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "1.9.57";
-window.SONORA_BUILD_NUMBER = 247;
-window.SONORA_REAL_BUILD_COUNT = 78;
+window.SONORA_APP_VERSION = "1.9.58";
+window.SONORA_BUILD_NUMBER = 248;
+window.SONORA_REAL_BUILD_COUNT = 79;
 window.SONORA_RELEASE_DATE = "06.12.2026";
 
 window.SONORA_CHANGELOG = [
   {
-    version: "1.9.57",
-    code: 247,
+    version: "1.9.58",
+    code: 248,
     date: "06 декабря 2026",
     tag: "Актуальный релиз",
     tagType: "current",
+    title: "Исправление карточек «Запущенные очереди» и защита интерфейса от сдвига влево",
+    titleEn: "Launched Queues Card Clamping & Horizontal Scroll Lock",
+    summary:
+      "Длинные названия и описания треков в окне «Запущенные очереди» теперь строго обрезаются многоточием по размеру плашек без выхода за края, а модальные окна и списки защищены от горизонтального сдвига влево.",
+    summaryEn:
+      "Clamped queue card titles and track descriptions strictly within card bounds with ellipsis in Launched Queues, and locked modals and scroll containers against horizontal drift.",
+    changes: [
+      {
+        type: "fixed",
+        label: "Компактные плашки в «Запущенные очереди» без вылезания текста",
+        text: "Исправлены стили .qsc-meta, .qsc-thumb, .qsc-title-row, .qsc-sub и кнопки «Треки» — длинные названия треков аккуратно сокращаются с троеточием ровно внутри плашки.",
+        labelEn: "Strict Ellipsis Clamping Inside Queue Cards",
+        textEn: "Fixed flex sizing on .qsc-meta, .qsc-thumb, .qsc-title-row, .qsc-sub, and action buttons so long track titles truncate cleanly inside each card."
+      },
+      {
+        type: "fixed",
+        label: "Блокировка случайного горизонтального перетаскивания интерфейса",
+        text: "Для модальных окон (.modal-scroll-inner), плашек очередей, карточек и вкладок закреплён запрет горизонтальной прокрутки (overflow-x: hidden, touch-action: pan-y).",
+        labelEn: "Eliminated Accidental Horizontal UI Panning",
+        textEn: "Added strict horizontal overflow & pan-y locks across modals, queue panels, and tab containers."
+      }
+    ]
+  },
+  {
+    version: "1.9.57",
+    code: 247,
+    date: "06 декабря 2026",
+    tag: "Релиз",
+    tagType: "major",
     title: "Универсальный экспорт и импорт медиатеки, обложек, статистики и настроек (Sonora ↔ SonoraRust)",
     titleEn: "Universal Backup, Cover-Pack & Cross-Edition Migration (Sonora ↔ SonoraRust)",
     summary:

@@ -16,9 +16,9 @@ const crypto = require("crypto");
 
 const PORT = Number(process.env.PORT || 3000);
 const WWW_ROOT = path.join(__dirname, "android", "assets", "www");
-const APK_PATH = fs.existsSync("/home/user/Sonora-v1.9.57.apk")
-  ? "/home/user/Sonora-v1.9.57.apk"
-  : path.join(__dirname, "dist", "Sonora-v1.9.57.apk");
+const APK_PATH = fs.existsSync("/home/user/Sonora-v1.9.58.apk")
+  ? "/home/user/Sonora-v1.9.58.apk"
+  : path.join(__dirname, "dist", "Sonora-v1.9.58.apk");
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -3315,9 +3315,9 @@ const server = http.createServer(async (req, res) => {
       sha256 = crypto.createHash("sha256").update(buf).digest("hex");
     }
     const manifest = {
-      versionName: "1.9.57",
-      versionCode: 247,
-      realBuildCount: 78,
+      versionName: "1.9.58",
+      versionCode: 248,
+      realBuildCount: 79,
       title: "Универсальный экспорт и импорт медиатеки, обложек, статистики и настроек (Sonora ↔ SonoraRust)",
       summary: "В раздел «Настройки → Файлы» добавлена потоковая система экспорта и импорта (.zip): перенос времени прослушивания, избранного, плейлистов, настроек и обложек (в том числе только для треков без обложек), а также сохранение самих аудиофайлов по желанию.",
       notes: [
@@ -3326,7 +3326,7 @@ const server = http.createServer(async (req, res) => {
       ],
       sizeBytes,
       sha256,
-      apkUrl: "/Sonora-v1.9.57.apk",
+      apkUrl: "/Sonora-v1.9.58.apk",
       publishedAt: new Date().toISOString()
     };
     res.writeHead(200, {
@@ -3348,7 +3348,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {
       "Content-Type": MIME_MAP[".apk"],
       "Content-Length": stat.size,
-      "Content-Disposition": 'attachment; filename="Sonora-v1.9.57.apk"'
+      "Content-Disposition": 'attachment; filename="Sonora-v1.9.58.apk"'
     });
     fs.createReadStream(APK_PATH).pipe(res);
     return;

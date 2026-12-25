@@ -16,7 +16,7 @@ const crypto = require("crypto");
 
 const PORT = Number(process.env.PORT || 3001);
 const WWW_ROOT = path.join(__dirname, "android", "assets", "www");
-const APK_PATH = path.join(__dirname, "SonoraRust-v2.0.4-rs.apk");
+const APK_PATH = path.join(__dirname, "SonoraRust-v2.0.5-rs.apk");
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -3314,9 +3314,9 @@ const server = http.createServer(async (req, res) => {
       sha256 = crypto.createHash("sha256").update(buf).digest("hex");
     }
     const manifest = {
-      versionName: "2.0.4-rs",
-      versionCode: 304,
-      realBuildCount: 5,
+      versionName: "2.0.5-rs",
+      versionCode: 305,
+      realBuildCount: 6,
       title: "Полноценное внутриприложенческое скачивание и установка обновлений (OTA) как в стандартной Sonora",
       summary: "Модуль автообновления SonoraRust переведён на безотказный каскад GitHub Releases (github.com/1000OfDead/Sonora) с прямой докачкой APK, проверкой SHA-256 и запуском системного установщика Android.",
       notes: [
@@ -3325,7 +3325,7 @@ const server = http.createServer(async (req, res) => {
       ],
       sizeBytes,
       sha256,
-      apkUrl: "/SonoraRust-v2.0.4-rs.apk",
+      apkUrl: "/SonoraRust-v2.0.5-rs.apk",
       publishedAt: new Date().toISOString()
     };
     res.writeHead(200, {
@@ -3347,7 +3347,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {
       "Content-Type": MIME_MAP[".apk"],
       "Content-Length": stat.size,
-      "Content-Disposition": 'attachment; filename="SonoraRust-v2.0.4-rs.apk"'
+      "Content-Disposition": 'attachment; filename="SonoraRust-v2.0.5-rs.apk"'
     });
     fs.createReadStream(APK_PATH).pipe(res);
     return;
