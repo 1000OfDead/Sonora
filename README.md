@@ -7,8 +7,8 @@
 **Sonora** — быстрый, настраиваемый музыкальный плеер для Android с нативным звуковым движком, 5-полосным эквалайзером, кастомными темами (до 4 цветов + свои обои и пресеты), виджетом рабочего стола (`3×1`, `4×1`, `4×2`), синхронизированными текстами песен (`LRC`) и встроенным инструментом извлечения аудио из собственных видеороликов.
 
 - **Автор проекта:** **Lord of damn** ([`@1000OfDead`](https://github.com/1000OfDead))
-- **Скачать актуальный APK (классическая версия):** [**`Sonora-v1.9.58.apk` (Latest Release) →**](https://github.com/1000OfDead/Sonora/releases/latest)
-- **Скачать издание на Rust (`SonoraRust`):** [**`SonoraRust-v2.0.5-rs.apk` (релиз `v2.0.5-rs`) →**](https://github.com/1000OfDead/Sonora/releases/tag/v2.0.5-rs)
+- **Скачать актуальный APK (классическая версия):** [**`Sonora-v1.9.59.apk` (Latest Release) →**](https://github.com/1000OfDead/Sonora/releases/latest)
+- **Скачать издание на Rust (`SonoraRust`):** [**`SonoraRust-v2.0.6-rs.apk` (релиз `v2.0.6-rs`) →**](https://github.com/1000OfDead/Sonora/releases/tag/v2.0.6-rs)
 - **Исходный код `SonoraRust` и подробное сравнение:** папка [**`SonoraRust/`**](./SonoraRust) • документ [**`SONORA_RUST_DIFFERENCES.md`**](./SONORA_RUST_DIFFERENCES.md) • ветка [**`rust`**](https://github.com/1000OfDead/Sonora/tree/rust)
 
 ---
@@ -17,7 +17,7 @@
 
 Оба издания имеют **разные имена пакетов** (`com.sonora.player` и `com.sonora.rust`), поэтому их можно устанавливать на один телефон параллельно и в пару нажатий переносить между ними медиатеку, обложки, статистику и настройки через **«Настройки → Файлы → Перенос данных и Обложек»**.
 
-| Характеристика | **Sonora (`v1.9.58`)** | **SonoraRust (`v2.0.5-rs`)** |
+| Характеристика | **Sonora (`v1.9.59`)** | **SonoraRust (`v2.0.6-rs`)** |
 |---|---|---|
 | **Пакет Android** | `com.sonora.player` | `com.sonora.rust` *(ставится рядом без конфликта)* |
 | **Звуковой тракт** | Системный `MediaPlayer` Android | Потоковый `MediaExtractor` + `MediaCodec` (`8/16/24/32-bit` и `Float` PCM, плюс прямой `WAV`) → **`libsonora_rs.so` (Rust)** → `AudioTrack` с авто-резервом `MediaPlayer` |

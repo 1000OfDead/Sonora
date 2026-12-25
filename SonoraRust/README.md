@@ -1,14 +1,14 @@
-# 🦀 SonoraRust (`v2.0.5-rs`) — Гибридное издание Sonora с аудио-ядром на Rust
+# 🦀 SonoraRust (`v2.0.6-rs`) — Гибридное издание Sonora с аудио-ядром на Rust
 
-[![SonoraRust Release](https://img.shields.io/badge/SonoraRust-v2.0.2--rs-EA580C)](https://github.com/1000OfDead/Sonora/releases/tag/v2.0.5-rs)
-[![Mainline Sonora](https://img.shields.io/badge/Sonora%20Classic-v1.9.58-7C5CFF)](https://github.com/1000OfDead/Sonora/releases/latest)
+[![SonoraRust Release](https://img.shields.io/badge/SonoraRust-v2.0.2--rs-EA580C)](https://github.com/1000OfDead/Sonora/releases/tag/v2.0.6-rs)
+[![Mainline Sonora](https://img.shields.io/badge/Sonora%20Classic-v1.9.59-7C5CFF)](https://github.com/1000OfDead/Sonora/releases/latest)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 
 **SonoraRust** — альтернативное гибридное издание музыкального плеера **Sonora** для Android (`package="com.sonora.rust"`), в котором весь звуковой DSP-тракт, анализатор спектра, потоковый движок тегов/обложек и поисковый индекс написаны на **чистом Rust без единого стороннего крейта (`0` зависимостей)** — с минимальным потреблением ОЗУ (`~18–20 КБ` статики ядра) и компактным APK (`~4.2 МБ`).
 
 - **Автор проекта:** **Lord of damn** ([`@1000OfDead`](https://github.com/1000OfDead))
-- **Скачать `SonoraRust` APK:** [**`SonoraRust-v2.0.5-rs.apk` →**](https://github.com/1000OfDead/Sonora/releases/tag/v2.0.5-rs)
-- **Классическая `Sonora` (ветка `main`):** [**`Sonora-v1.9.58.apk` →**](https://github.com/1000OfDead/Sonora/releases/latest)
+- **Скачать `SonoraRust` APK:** [**`SonoraRust-v2.0.6-rs.apk` →**](https://github.com/1000OfDead/Sonora/releases/tag/v2.0.6-rs)
+- **Классическая `Sonora` (ветка `main`):** [**`Sonora-v1.9.59.apk` →**](https://github.com/1000OfDead/Sonora/releases/latest)
 
 ---
 
@@ -38,7 +38,7 @@
 
 ## 📦 Как перенести всё из обычной `Sonora` в `SonoraRust`
 
-В обе версии (`Sonora v1.9.58+` и `SonoraRust v2.0.5-rs+`) встроен универсальный инструмент переноса в разделе **«Настройки → Файлы → Перенос данных и Обложек»**:
+В обе версии (`Sonora v1.9.59+` и `SonoraRust v2.0.6-rs+`) встроен универсальный инструмент переноса в разделе **«Настройки → Файлы → Перенос данных и Обложек»**:
 
 1. **Если ваши треки уже лежат в памяти телефона:**
    - В `SonoraRust` нажмите *«Сканировать память устройства»* (или добавьте свою папку с музыкой).

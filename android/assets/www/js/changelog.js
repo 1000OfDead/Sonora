@@ -2,18 +2,40 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "1.9.58";
-window.SONORA_BUILD_NUMBER = 248;
-window.SONORA_REAL_BUILD_COUNT = 79;
-window.SONORA_RELEASE_DATE = "06.12.2026";
+window.SONORA_APP_VERSION = "1.9.59";
+window.SONORA_BUILD_NUMBER = 249;
+window.SONORA_REAL_BUILD_COUNT = 80;
+window.SONORA_RELEASE_DATE = "25.12.2026";
 
 window.SONORA_CHANGELOG = [
   {
-    version: "1.9.58",
-    code: 248,
-    date: "06 декабря 2026",
+    version: "1.9.59",
+    code: 249,
+    date: "25 декабря 2026",
     tag: "Актуальный релиз",
     tagType: "current",
+    title: "Актуализация дат выпуска обновлений в журнале версий (с v1.9.53)",
+    titleEn: "Corrected Release Dates Across Version History (Since v1.9.53)",
+    summary:
+      "Исправлены даты создания и публикации всех обновлений начиная с версии 1.9.53 (24 и 25 декабря 2026) и дата актуальной сборки.",
+    summaryEn:
+      "Corrected release creation dates across the version history starting from v1.9.53 (December 24–25, 2026) and updated the build release date.",
+    changes: [
+      {
+        type: "fixed",
+        label: "Точные даты релизов v1.9.53–v1.9.59",
+        text: "Для всех сборок начиная с 1.9.53 выставлены фактические даты создания (24 декабря 2026 и 25 декабря 2026).",
+        labelEn: "Accurate Release Dates Since v1.9.53",
+        textEn: "Restored exact December 24–25, 2026 creation dates for all entries starting from v1.9.53."
+      }
+    ]
+  },
+  {
+    version: "1.9.58",
+    code: 248,
+    date: "25 декабря 2026",
+    tag: "Фикс",
+    tagType: "fixed",
     title: "Исправление карточек «Запущенные очереди» и защита интерфейса от сдвига влево",
     titleEn: "Launched Queues Card Clamping & Horizontal Scroll Lock",
     summary:
@@ -40,7 +62,7 @@ window.SONORA_CHANGELOG = [
   {
     version: "1.9.57",
     code: 247,
-    date: "06 декабря 2026",
+    date: "24 декабря 2026",
     tag: "Релиз",
     tagType: "major",
     title: "Универсальный экспорт и импорт медиатеки, обложек, статистики и настроек (Sonora ↔ SonoraRust)",
@@ -69,7 +91,7 @@ window.SONORA_CHANGELOG = [
   {
     version: "1.9.56",
     code: 246,
-    date: "06 декабря 2026",
+    date: "24 декабря 2026",
     tag: "Релиз",
     tagType: "major",
     title: "Защита от случайного быстрого касания диска и просмотр простой обложки по нажатию",
@@ -98,7 +120,7 @@ window.SONORA_CHANGELOG = [
   {
     version: "1.9.55",
     code: 245,
-    date: "06 декабря 2026",
+    date: "24 декабря 2026",
     tag: "Предыдущий релиз",
     tagType: "prev",
     title: "Точное удержание и вращение CD/винила без свайпа вкладок и квадратного артефакта",
@@ -134,7 +156,7 @@ window.SONORA_CHANGELOG = [
   {
     version: "1.9.54",
     code: 244,
-    date: "06 декабря 2026",
+    date: "24 декабря 2026",
     tag: "Предыдущий релиз",
     tagType: "prev",
     title: "Увеличенный предпросмотр обложки по зажатию в поиске перед выбором",
@@ -156,7 +178,7 @@ window.SONORA_CHANGELOG = [
   {
     version: "1.9.53",
     code: 243,
-    date: "06 декабря 2026",
+    date: "24 декабря 2026",
     tag: "Предыдущий релиз",
     tagType: "prev",
     title: "Прямое вшивание обложек и тегов внутрь аудиофайлов без хранения в памяти приложения",

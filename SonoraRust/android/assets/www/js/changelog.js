@@ -2,18 +2,40 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "2.0.5-rs";
-window.SONORA_BUILD_NUMBER = 305;
-window.SONORA_REAL_BUILD_COUNT = 6;
-window.SONORA_RELEASE_DATE = "06.12.2026";
+window.SONORA_APP_VERSION = "2.0.6-rs";
+window.SONORA_BUILD_NUMBER = 306;
+window.SONORA_REAL_BUILD_COUNT = 7;
+window.SONORA_RELEASE_DATE = "25.12.2026";
 
 window.SONORA_CHANGELOG = [
   {
-    version: "2.0.5-rs",
-    code: 305,
-    date: "06 декабря 2026",
+    version: "2.0.6-rs",
+    code: 306,
+    date: "25 декабря 2026",
     tag: "Sonora Rust",
     tagType: "current",
+    title: "Актуализация дат выпуска обновлений в журнале версий (с v1.9.53)",
+    titleEn: "Corrected Release Dates Across Version History (Since v1.9.53)",
+    summary:
+      "Исправлены даты создания и публикации всех обновлений начиная с версии 1.9.53 (24 и 25 декабря 2026) и дата актуальной сборки.",
+    summaryEn:
+      "Corrected release creation dates across the version history starting from v1.9.53 (December 24–25, 2026) and updated the build release date.",
+    changes: [
+      {
+        type: "fixed",
+        label: "Точные даты релизов v1.9.53+ и линейки v2.0.x-rs",
+        text: "Для всех сборок начиная с 1.9.53 выставлены фактические даты создания (24 декабря 2026 и 25 декабря 2026).",
+        labelEn: "Accurate Release Dates for v1.9.53+ and v2.0.x-rs",
+        textEn: "Restored exact December 24–25, 2026 creation dates for all entries starting from v1.9.53."
+      }
+    ]
+  },
+  {
+    version: "2.0.5-rs",
+    code: 305,
+    date: "25 декабря 2026",
+    tag: "Фикс",
+    tagType: "fixed",
     title: "Исправление карточек «Запущенные очереди» и защита интерфейса от сдвига влево",
     titleEn: "Launched Queues Card Clamping & Horizontal Scroll Lock",
     summary:
@@ -40,7 +62,7 @@ window.SONORA_CHANGELOG = [
   {
     version: "2.0.4-rs",
     code: 304,
-    date: "06 декабря 2026",
+    date: "25 декабря 2026",
     tag: "Фикс",
     tagType: "fixed",
     title: "Исправление зависания при запуске после миграции настроек OTA",
@@ -62,7 +84,7 @@ window.SONORA_CHANGELOG = [
   {
     version: "2.0.3-rs",
     code: 303,
-    date: "06 декабря 2026",
+    date: "25 декабря 2026",
     tag: "OTA",
     tagType: "major",
     title: "Полноценное внутриприложенческое скачивание и установка обновлений (OTA) как в стандартной Sonora",
@@ -84,7 +106,7 @@ window.SONORA_CHANGELOG = [
   {
     version: "2.0.2-rs",
     code: 302,
-    date: "06 декабря 2026",
+    date: "24 декабря 2026",
     tag: "Релиз",
     tagType: "major",
     title: "Публикация SonoraRust в GitHub + Универсальный экспорт и импорт (треки, иконки для треков без обложек, статистика и настройки)",
@@ -120,7 +142,7 @@ window.SONORA_CHANGELOG = [
   {
     version: "2.0.1-rs",
     code: 301,
-    date: "06 декабря 2026",
+    date: "24 декабря 2026",
     tag: "Фикс звука",
     tagType: "fixed",
     title: "Исправление воспроизведения всех локальных треков в Rust-движке (дублирование файловых дескрипторов и WAV/PCM)",
@@ -149,7 +171,7 @@ window.SONORA_CHANGELOG = [
   {
     version: "2.0.0-rs",
     code: 300,
-    date: "06 декабря 2026",
+    date: "24 декабря 2026",
     tag: "Ядро Rust",
     tagType: "major",
     title: "Нативное аудио-ядро на Rust (Zero-Bloat Studio DSP, 1024-pt FFT и 64 КБ потоковый теггер)",
@@ -192,7 +214,7 @@ window.SONORA_CHANGELOG = [
   {
     version: "1.9.56",
     code: 246,
-    date: "06 декабря 2026",
+    date: "24 декабря 2026",
     tag: "База UI",
     tagType: "major",
     title: "Защита от случайного быстрого касания диска и просмотр простой обложки по нажатию",
@@ -221,7 +243,7 @@ window.SONORA_CHANGELOG = [
   {
     version: "1.9.55",
     code: 245,
-    date: "06 декабря 2026",
+    date: "24 декабря 2026",
     tag: "Предыдущий релиз",
     tagType: "prev",
     title: "Точное удержание и вращение CD/винила без свайпа вкладок и квадратного артефакта",
@@ -257,7 +279,7 @@ window.SONORA_CHANGELOG = [
   {
     version: "1.9.54",
     code: 244,
-    date: "06 декабря 2026",
+    date: "24 декабря 2026",
     tag: "Предыдущий релиз",
     tagType: "prev",
     title: "Увеличенный предпросмотр обложки по зажатию в поиске перед выбором",
@@ -279,7 +301,7 @@ window.SONORA_CHANGELOG = [
   {
     version: "1.9.53",
     code: 243,
-    date: "06 декабря 2026",
+    date: "24 декабря 2026",
     tag: "Предыдущий релиз",
     tagType: "prev",
     title: "Прямое вшивание обложек и тегов внутрь аудиофайлов без хранения в памяти приложения",
