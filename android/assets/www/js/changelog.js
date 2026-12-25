@@ -2,18 +2,47 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "2.0.4-rs";
-window.SONORA_BUILD_NUMBER = 304;
-window.SONORA_REAL_BUILD_COUNT = 5;
+window.SONORA_APP_VERSION = "2.0.5-rs";
+window.SONORA_BUILD_NUMBER = 305;
+window.SONORA_REAL_BUILD_COUNT = 6;
 window.SONORA_RELEASE_DATE = "06.12.2026";
 
 window.SONORA_CHANGELOG = [
   {
-    version: "2.0.4-rs",
-    code: 304,
+    version: "2.0.5-rs",
+    code: 305,
     date: "06 декабря 2026",
     tag: "Sonora Rust",
     tagType: "current",
+    title: "Исправление карточек «Запущенные очереди» и защита интерфейса от сдвига влево",
+    titleEn: "Launched Queues Card Clamping & Horizontal Scroll Lock",
+    summary:
+      "Длинные названия и описания треков в окне «Запущенные очереди» теперь строго обрезаются многоточием по размеру плашек без выхода за края, а модальные окна и списки полностью защищены от горизонтального сдвига влево.",
+    summaryEn:
+      "Clamped queue card titles and track descriptions strictly within card bounds with ellipsis in Launched Queues, and locked modals and scroll containers against horizontal drift.",
+    changes: [
+      {
+        type: "fixed",
+        label: "Компактные плашки в «Запущенные очереди» без вылезания текста",
+        text: "Исправлены стили .qsc-meta, .qsc-thumb, .qsc-title-row, .qsc-sub и кнопки «Треки» — даже очень длинные названия треков аккуратно сокращаются с троеточием ровно внутри плашки.",
+        labelEn: "Strict Ellipsis Clamping Inside Queue Cards",
+        textEn: "Fixed flex sizing on .qsc-meta, .qsc-thumb, .qsc-title-row, .qsc-sub, and action buttons so long track titles truncate cleanly inside each card."
+      },
+      {
+        type: "fixed",
+        label: "Блокировка случайного горизонтального перетаскивания интерфейса",
+        text: "Для модальных окон (.modal-scroll-inner), плашек очередей, карточек и вкладок закреплён запрет горизонтальной прокрутки (overflow-x: hidden, touch-action: pan-y).",
+        labelEn: "Eliminated Accidental Horizontal UI Panning",
+        textEn: "Added strict horizontal overflow & pan-y locks across modals, queue panels, and tab containers."
+      }
+    ]
+  },
+  {
+    version: "2.0.4-rs",
+    code: 304,
+    date: "06 декабря 2026",
+    tag: "Фикс",
+    tagType: "fixed",
     title: "Исправление зависания при запуске после миграции настроек OTA",
     titleEn: "Startup Freeze Fix in OTA Preferences Migration",
     summary:

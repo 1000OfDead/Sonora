@@ -2533,7 +2533,13 @@ body[data-density="compact"] .track-thumb {
 .modal-scroll-inner {
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
   overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-x: none;
+  touch-action: pan-y;
   padding-right: 2px;
 }
 
@@ -3807,37 +3813,81 @@ body[data-density="compact"] .track-thumb {
   flex-direction: column;
   gap: 8px;
   margin-top: 4px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .queue-saved-card {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
   padding: 10px 11px;
   border-radius: var(--r-md);
   background: var(--bg-card);
   border: 1px solid var(--border);
   cursor: pointer;
-  transition: all 0.14s ease;
+  transition: border-color 0.14s ease, background 0.14s ease;
 }
 
-.queue-saved-card.active-q {
+.queue-saved-card.active-q,
+.queue-saved-card.active-queue {
   border-color: var(--accent);
-  background: rgba(var(--accent-rgb), 0.12);
+  background: rgba(var(--accent-rgb), 0.13);
 }
 
-.qsc-main {
-  flex: 1;
+.qsc-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: 15px;
+}
+
+.qsc-thumb .gen-cover,
+.qsc-thumb .cover-real-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.qsc-main,
+.qsc-meta {
+  flex: 1 1 0%;
+  width: 0;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
-.qsc-top-line {
+.qsc-top-line,
+.qsc-title-row {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .qsc-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  display: block;
   font-size: 13px;
   font-weight: 800;
   color: var(--text);
@@ -3846,17 +3896,23 @@ body[data-density="compact"] .track-thumb {
   text-overflow: ellipsis;
 }
 
-.qsc-badge {
+.qsc-badge,
+.qsc-active-badge {
   font-size: 9.5px;
   font-weight: 800;
-  padding: 1px 6px;
+  padding: 2px 6px;
   border-radius: 999px;
   background: var(--accent);
   color: #FFFFFF;
   flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .qsc-sub {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   font-size: 11px;
   color: var(--text-muted);
   margin-top: 2px;
@@ -3872,6 +3928,22 @@ body[data-density="compact"] .track-thumb {
   flex-shrink: 0;
 }
 
+.qsc-btn {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: rgba(var(--accent-rgb), 0.14);
+  border: 1px solid rgba(var(--accent-rgb), 0.32);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .qsc-del-btn {
   width: 28px;
   height: 28px;
@@ -3881,9 +3953,48 @@ body[data-density="compact"] .track-thumb {
   color: #F43F5E;
   font-size: 12px;
   font-weight: 800;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+/* Global anti-horizontal-drift guard for modals, headers, queue bars & lists */
+html,
+body,
+#app-shell,
+.tab-panel,
+.page-header,
+.queue-header-bar,
+.qhb-main-btn,
+.queue-panel-box,
+.track-row,
+.group-card,
+.settings-card {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: hidden;
+  overscroll-behavior-x: none;
+}
+
+.qp-top {
+  min-width: 0;
+}
+
+.qp-title,
+.qp-sub {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.online-cover-grid,
+.folder-filter-list {
+  overflow-x: hidden;
+  overscroll-behavior-x: none;
 }
 
 /* Settings -> Файлы Import Grid */
