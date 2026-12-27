@@ -2,18 +2,40 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "1.9.60";
-window.SONORA_BUILD_NUMBER = 250;
-window.SONORA_REAL_BUILD_COUNT = 81;
+window.SONORA_APP_VERSION = "1.9.61";
+window.SONORA_BUILD_NUMBER = 251;
+window.SONORA_REAL_BUILD_COUNT = 82;
 window.SONORA_RELEASE_DATE = "27.12.2026";
 
 window.SONORA_CHANGELOG = [
   {
-    version: "1.9.60",
-    code: 250,
+    version: "1.9.61",
+    code: 251,
     date: "27 декабря 2026",
     tag: "Актуальный релиз",
     tagType: "current",
+    title: "Выравнивание плашки «Итоги месяца и года» во вкладке «Плейлисты»",
+    titleEn: "Aligned Month & Year Recap Card Position in Playlists Tab",
+    summary:
+      "Кнопка «Итоги месяца и года» во вкладке «Плейлисты» поднята выше в единую сетку «Умные подборки» с ровным отступом до заголовка «Мои плейлисты» и кнопки «+ Создать».",
+    summaryEn:
+      "Raised the Month & Year Recap card in the Playlists tab into the Smart Collections grid with balanced spacing above My Playlists and the + Create button.",
+    changes: [
+      {
+        type: "fixed",
+        label: "Позиция кнопки «Итоги месяца и года»",
+        text: "Убран лишний зазор под карточками «Любимые треки» / «Часто прослушиваемые» и добавлен отступ снизу перед блоком «Мои плейлисты».",
+        labelEn: "Month & Year Recap Button Spacing",
+        textEn: "Tightened top spacing under Smart Collections cards to 10px and added clean bottom margin above My Playlists."
+      }
+    ]
+  },
+  {
+    version: "1.9.60",
+    code: 250,
+    date: "27 декабря 2026",
+    tag: "Релиз",
+    tagType: "added",
     title: "Звуковая капсула Sonora: Итоги месяца и года, авто-цвет и открытки PNG",
     titleEn: "Sonora Sound Capsule: Month & Year Recap, Auto + Editable Color & PNG Cards",
     summary:
