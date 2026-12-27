@@ -2,18 +2,54 @@
  * Sonora Offline Music Player — История версий (Changelog)
  * Все изменения из версий отображаются во вкладке «Настройки → Версии».
  */
-window.SONORA_APP_VERSION = "1.9.59";
-window.SONORA_BUILD_NUMBER = 249;
-window.SONORA_REAL_BUILD_COUNT = 80;
-window.SONORA_RELEASE_DATE = "25.12.2026";
+window.SONORA_APP_VERSION = "1.9.60";
+window.SONORA_BUILD_NUMBER = 250;
+window.SONORA_REAL_BUILD_COUNT = 81;
+window.SONORA_RELEASE_DATE = "27.12.2026";
 
 window.SONORA_CHANGELOG = [
+  {
+    version: "1.9.60",
+    code: 250,
+    date: "27 декабря 2026",
+    tag: "Актуальный релиз",
+    tagType: "current",
+    title: "Звуковая капсула Sonora: Итоги месяца и года, авто-цвет и открытки PNG",
+    titleEn: "Sonora Sound Capsule: Month & Year Recap, Auto + Editable Color & PNG Cards",
+    summary:
+      "Добавлены фирменные «Итоги месяца и года» в оригинальном стиле Sonora: помесячный и годовой учёт прослушиваний, верхняя плашка в конце каждого месяца, автоматический подбор цвета по обложке трека №1 с ручной палитрой и генератор открыток 1080×1920 PNG.",
+    summaryEn:
+      "Added Sonora's original Month & Year Sound Capsule recap with monthly/yearly playback buckets, an automatic end-of-month top banner, automatic #1 cover color extraction with manual color customization, and 1080×1920 PNG poster export.",
+    changes: [
+      {
+        type: "added",
+        label: "Итоги месяца и года (Звуковая капсула Sonora)",
+        text: "Три фирменных экрана в стиле Sonora: Сводка с виниловым акцентом и музыкальным почерком, Топ-10 треков (по запускам и по времени) и Топ-10 исполнителей с долями в процентах, плюс сохранение Топ-25 в плейлист.",
+        labelEn: "Month & Year Sound Capsule",
+        textEn: "Three original Sonora screens: Vinyl Spotlight & Bento Overview with listener archetype, Top-10 Tracks, and Top-10 Artists with percentage shares, plus 1-tap Top-25 playlist creation."
+      },
+      {
+        type: "added",
+        label: "Плашка итогов сверху экрана в конце каждого месяца",
+        text: "В последние дни каждого месяца (и первые 3 дня нового месяца) вверху экрана появляется компактная плашка готовых итогов для перехода в полную капсулу одним нажатием.",
+        labelEn: "End-of-Month Top Screen Banner",
+        textEn: "Automatically displays a sleek top-of-screen banner at the end of every month to open the full recap in one tap."
+      },
+      {
+        type: "added",
+        label: "Автоматический и редактируемый цвет + открытка PNG",
+        text: "Акцентный цвет капсулы подбирается сам из обложки главного трека и свободно редактируется через палитру и пипетку; кнопка «Открытка PNG» сохраняет карточку 1080×1920 в галерею Pictures/Sonora.",
+        labelEn: "Auto + Editable Color Studio & 1080×1920 PNG Poster",
+        textEn: "Automatically extracts vibrant accent colors from your #1 cover art with live manual color editing and exports crisp 1080×1920 PNG story posters to Pictures/Sonora."
+      }
+    ]
+  },
   {
     version: "1.9.59",
     code: 249,
     date: "25 декабря 2026",
-    tag: "Актуальный релиз",
-    tagType: "current",
+    tag: "Фикс",
+    tagType: "fixed",
     title: "Актуализация дат выпуска обновлений в журнале версий (с v1.9.53)",
     titleEn: "Corrected Release Dates Across Version History (Since v1.9.53)",
     summary:

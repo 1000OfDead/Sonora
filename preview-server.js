@@ -16,9 +16,9 @@ const crypto = require("crypto");
 
 const PORT = Number(process.env.PORT || 3000);
 const WWW_ROOT = path.join(__dirname, "android", "assets", "www");
-const APK_PATH = fs.existsSync("/home/user/Sonora-v1.9.59.apk")
-  ? "/home/user/Sonora-v1.9.59.apk"
-  : path.join(__dirname, "dist", "Sonora-v1.9.59.apk");
+const APK_PATH = fs.existsSync("/home/user/Sonora-v1.9.60.apk")
+  ? "/home/user/Sonora-v1.9.60.apk"
+  : path.join(__dirname, "dist", "Sonora-v1.9.60.apk");
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -3315,18 +3315,18 @@ const server = http.createServer(async (req, res) => {
       sha256 = crypto.createHash("sha256").update(buf).digest("hex");
     }
     const manifest = {
-      versionName: "1.9.59",
-      versionCode: 249,
-      realBuildCount: 80,
-      title: "Универсальный экспорт и импорт медиатеки, обложек, статистики и настроек (Sonora ↔ SonoraRust)",
-      summary: "В раздел «Настройки → Файлы» добавлена потоковая система экспорта и импорта (.zip): перенос времени прослушивания, избранного, плейлистов, настроек и обложек (в том числе только для треков без обложек), а также сохранение самих аудиофайлов по желанию.",
+      versionName: "1.9.60",
+      versionCode: 250,
+      realBuildCount: 81,
+      title: "Звуковая капсула Sonora: Итоги месяца и года, авто-цвет и открытки PNG",
+      summary: "Добавлены фирменные «Итоги месяца и года» в оригинальном стиле Sonora: помесячный и годовой учёт прослушиваний, верхняя плашка в конце каждого месяца, авто-подбор цвета по обложке №1 с палитрой и экспорт открыток 1080×1920 PNG.",
       notes: [
-        "Полный перенос данных между Sonora и SonoraRust (с треками или без них)",
-        "Сохранение всех иконок просто картинками (.zip) или отдельным пакетом для треков без обложек"
+        "Звуковая капсула: Сводка, Топ-10 треков, Топ-10 исполнителей и сохранение Топ-25 в плейлист",
+        "Верхняя плашка в конце каждого месяца + авто-цвет обложки с ручной палитрой + открытки PNG"
       ],
       sizeBytes,
       sha256,
-      apkUrl: "/Sonora-v1.9.59.apk",
+      apkUrl: "/Sonora-v1.9.60.apk",
       publishedAt: new Date().toISOString()
     };
     res.writeHead(200, {
@@ -3348,7 +3348,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {
       "Content-Type": MIME_MAP[".apk"],
       "Content-Length": stat.size,
-      "Content-Disposition": 'attachment; filename="Sonora-v1.9.59.apk"'
+      "Content-Disposition": 'attachment; filename="Sonora-v1.9.60.apk"'
     });
     fs.createReadStream(APK_PATH).pipe(res);
     return;

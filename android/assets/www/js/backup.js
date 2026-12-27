@@ -170,7 +170,12 @@
     if (opts.includeStats) {
       payload.stats = {
         playCounts: Object.assign({}, state.playCounts || {}),
-        listenTimeMs: Object.assign({}, state.listenTimeMs || {})
+        listenTimeMs: Object.assign({}, state.listenTimeMs || {}),
+        periodStats:
+          window.SonoraRecap &&
+          typeof window.SonoraRecap.exportPeriodStats === "function"
+            ? window.SonoraRecap.exportPeriodStats()
+            : {}
       };
     }
 
@@ -462,6 +467,17 @@
         }
       }
       ctx.savePlayStats();
+      if (
+        window.SonoraRecap &&
+        typeof window.SonoraRecap.importPeriodStats === "function"
+      ) {
+        window.SonoraRecap.importPeriodStats(
+          stats.periodStats || null,
+          idMap,
+          state.listenTimeMs,
+          state.playCounts
+        );
+      }
     }
 
     // 5. Apply Player Settings & Theme (preserving edition-specific OTA update source!)

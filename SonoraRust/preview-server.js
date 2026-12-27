@@ -16,7 +16,7 @@ const crypto = require("crypto");
 
 const PORT = Number(process.env.PORT || 3001);
 const WWW_ROOT = path.join(__dirname, "android", "assets", "www");
-const APK_PATH = path.join(__dirname, "SonoraRust-v2.0.6-rs.apk");
+const APK_PATH = path.join(__dirname, "SonoraRust-v2.0.7-rs.apk");
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -3314,18 +3314,18 @@ const server = http.createServer(async (req, res) => {
       sha256 = crypto.createHash("sha256").update(buf).digest("hex");
     }
     const manifest = {
-      versionName: "2.0.6-rs",
-      versionCode: 306,
-      realBuildCount: 7,
-      title: "Полноценное внутриприложенческое скачивание и установка обновлений (OTA) как в стандартной Sonora",
-      summary: "Модуль автообновления SonoraRust переведён на безотказный каскад GitHub Releases (github.com/1000OfDead/Sonora) с прямой докачкой APK, проверкой SHA-256 и запуском системного установщика Android.",
+      versionName: "2.0.7-rs",
+      versionCode: 307,
+      realBuildCount: 8,
+      title: "Звуковая капсула Sonora: Итоги месяца и года, авто-цвет и открытки PNG",
+      summary: "Добавлены фирменные «Итоги месяца и года» в оригинальном стиле Sonora: помесячный и годовой учёт прослушиваний с синхронизацией в резервных копиях Sonora ↔ SonoraRust, верхняя плашка в конце каждого месяца, авто-подбор цвета с палитрой и открытки 1080×1920 PNG.",
       notes: [
-        "Прямая докачка обновлений через GitHub Releases (rust-latest + Latest + резервные каналы) без лимитов API",
-        "Универсальный перенос медиатеки, времени прослушивания, избранного, плейлистов и обложек (Sonora ↔ SonoraRust)"
+        "Звуковая капсула: Сводка, Топ-10 треков, Топ-10 исполнителей и сохранение Топ-25 в плейлист",
+        "Верхняя плашка в конце каждого месяца + авто-цвет обложки с ручной палитрой + открытки PNG"
       ],
       sizeBytes,
       sha256,
-      apkUrl: "/SonoraRust-v2.0.6-rs.apk",
+      apkUrl: "/SonoraRust-v2.0.7-rs.apk",
       publishedAt: new Date().toISOString()
     };
     res.writeHead(200, {
@@ -3347,7 +3347,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {
       "Content-Type": MIME_MAP[".apk"],
       "Content-Length": stat.size,
-      "Content-Disposition": 'attachment; filename="SonoraRust-v2.0.6-rs.apk"'
+      "Content-Disposition": 'attachment; filename="SonoraRust-v2.0.7-rs.apk"'
     });
     fs.createReadStream(APK_PATH).pipe(res);
     return;

@@ -1983,6 +1983,12 @@
           (state.listenTimeMs[existing.id] || 0) + state.listenTimeMs[incoming.id];
         delete state.listenTimeMs[incoming.id];
       }
+      if (
+        window.SonoraRecap &&
+        typeof window.SonoraRecap.mergeTrackIds === "function"
+      ) {
+        window.SonoraRecap.mergeTrackIds(existing.id, incoming.id);
+      }
     }
 
     // Enrich missing fields (prefer MediaStore albumId cover URL if available, keep fileName, etc.)
@@ -2144,6 +2150,9 @@
         for (const [tid, deltaMs] of Object.entries(parsed.listenMs)) {
           if (tid && deltaMs > 0) {
             state.listenTimeMs[tid] = (state.listenTimeMs[tid] || 0) + Number(deltaMs);
+            if (window.SonoraRecap && typeof window.SonoraRecap.recordPlaybackDelta === "function") {
+              window.SonoraRecap.recordPlaybackDelta(tid, Number(deltaMs), 0);
+            }
             changed = true;
           }
         }
@@ -2152,12 +2161,18 @@
         for (const [tid, deltaCnt] of Object.entries(parsed.playCounts)) {
           if (tid && deltaCnt > 0) {
             state.playCounts[tid] = (state.playCounts[tid] || 0) + Number(deltaCnt);
+            if (window.SonoraRecap && typeof window.SonoraRecap.recordPlaybackDelta === "function") {
+              window.SonoraRecap.recordPlaybackDelta(tid, 0, Number(deltaCnt));
+            }
             changed = true;
           }
         }
       }
       if (changed) {
         savePlayStats();
+        if (window.SonoraRecap && typeof window.SonoraRecap.refreshTopBanner === "function") {
+          window.SonoraRecap.refreshTopBanner();
+        }
       }
     } catch (_) {}
     return changed;
@@ -4447,6 +4462,10 @@
   }
 
   window.handleAndroidBack = function () {
+    if (window.SonoraRecap && typeof window.SonoraRecap.isOpen === "function" && window.SonoraRecap.isOpen()) {
+      window.SonoraRecap.close();
+      return true;
+    }
     if (isCoverZoomOpen()) {
       closeCoverZoomLightbox();
       return true;
@@ -4691,6 +4710,9 @@
     renderVolumeUi();
     renderMiniPlayer();
     updateNavDownloadBadge();
+    if (window.SonoraRecap && typeof window.SonoraRecap.refreshTopBanner === "function") {
+      window.SonoraRecap.refreshTopBanner();
+    }
     if (state.activeTab === "library") renderLibraryTab();
     if (state.activeTab === "downloads") renderDownloadsTab();
     if (state.activeTab === "playlists") renderPlaylistsTab();
@@ -9755,6 +9777,12 @@
     )}${totalListenMsAll > 0 ? ` • ${formatListenedDuration(totalListenMsAll, true)}` : ""}</div>
         </div>
       </div>
+      ${
+        window.SonoraRecap &&
+        typeof window.SonoraRecap.buildPlaylistSmartCardHtml === "function"
+          ? window.SonoraRecap.buildPlaylistSmartCardHtml()
+          : ""
+      }
     `;
 
     const userHeader = `
@@ -9822,6 +9850,12 @@
           showToast("Плейлист удалён");
           return;
         }
+        if (el.dataset.openPl === "__recap__") {
+          if (window.SonoraRecap && typeof window.SonoraRecap.open === "function") {
+            window.SonoraRecap.open();
+          }
+          return;
+        }
         state.activePlaylistId = el.dataset.openPl;
         renderPlaylistsTab();
       });
@@ -9880,6 +9914,9 @@
             state.mostPlayedSort === "count" ? "active" : ""
           }" data-mp-sort="count">
             <span class="inline-vec-icon" style="margin-right:4px;">${UI_ICONS.repeatSm}</span>По количеству раз
+          </button>
+          <button class="mp-sort-btn" id="btn-mp-open-recap" style="border-color:rgba(var(--accent-rgb),0.45);color:#fff;">
+            ✦ Итоги месяца и года
           </button>
         </div>
       </div>
@@ -9955,6 +9992,12 @@
 
     document.getElementById("btn-mp-back")?.addEventListener("click", () => {
       onBack();
+    });
+
+    document.getElementById("btn-mp-open-recap")?.addEventListener("click", () => {
+      if (window.SonoraRecap && typeof window.SonoraRecap.open === "function") {
+        window.SonoraRecap.open();
+      }
     });
 
     document.getElementById("btn-mp-play-all")?.addEventListener("click", () => {
@@ -17815,13 +17858,21 @@
           state.webLoadCounted = true;
           state.playCounts[snap.track.id] =
             (state.playCounts[snap.track.id] || 0) + 1;
+          if (window.SonoraRecap && typeof window.SonoraRecap.recordPlaybackDelta === "function") {
+            window.SonoraRecap.recordPlaybackDelta(snap.track.id, 0, 1);
+            window.SonoraRecap.refreshTopBanner();
+          }
           savePlayStats();
         }
         if (state.lastWebTickNow > 0) {
           const delta = now - state.lastWebTickNow;
           if (delta > 0 && delta < 3000) {
+            const roundedDelta = Math.round(delta);
             state.listenTimeMs[snap.track.id] =
-              (state.listenTimeMs[snap.track.id] || 0) + Math.round(delta);
+              (state.listenTimeMs[snap.track.id] || 0) + roundedDelta;
+            if (window.SonoraRecap && typeof window.SonoraRecap.recordPlaybackDelta === "function") {
+              window.SonoraRecap.recordPlaybackDelta(snap.track.id, roundedDelta, 0);
+            }
             if (++state.statsSaveCounter % 8 === 0) {
               savePlayStats();
             }
@@ -18382,6 +18433,20 @@
     applyAppLogoImages(false);
     bindStaticEvents();
     initYandexTokenOnBoot();
+    if (window.SonoraRecap && typeof window.SonoraRecap.init === "function") {
+      window.SonoraRecap.init({
+        state,
+        getAllTracks,
+        findTrackById,
+        buildCoverMarkup,
+        playTrackFromList,
+        switchTab,
+        savePlaylists,
+        renderPlaylistsTab,
+        drainNativeStats: drainNativePlaybackStats,
+        showToast
+      });
+    }
     renderAll();
     startVisualizerLoop();
     scheduleAutoCoverRecovery(900);

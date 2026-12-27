@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Sonora — Офлайн Плеер</title>
   <link id="app-favicon" rel="icon" type="image/png" href="img/logo.png" />
-  <link rel="stylesheet" href="css/styles.css?v=249" />
+  <link rel="stylesheet" href="css/styles.css?v=250" />
 </head>
 <body>
   <!-- Матрицы цветокоррекции (Дальтонизация LMS) для обложек и фоновых картинок -->
@@ -24,6 +24,7 @@
   </svg>
   <div id="app-shell">
     <div id="theme-wallpaper-layer" aria-hidden="true"></div>
+    <div id="recap-top-banner-slot" class="recap-top-banner-slot" style="display:none;"></div>
     <main id="tabs-viewport">
       <!-- ==================== РАЗДЕЛЫ МЕДИАТЕКИ (ТРЕКИ / ПАПКИ / ИСПОЛНИТЕЛИ) ==================== -->
       <section id="tab-library" class="tab-panel active">
@@ -536,6 +537,9 @@
       </button>
     </nav>
 
+    <!-- Полноэкранная Звуковая капсула Sonora: Итоги месяца и года -->
+    <div id="recap-fullscreen-overlay" class="recap-fullscreen-overlay"></div>
+
     <!-- Центрированное модальное окно (смена и обрезка обложки с ✓ галочкой, меню трека, очереди, эквалайзер) -->
     <div id="center-modal-overlay" class="center-modal-overlay">
       <div id="center-modal-card" class="center-modal-card"></div>
@@ -552,13 +556,13 @@
   <aside class="desktop-preview-badge">
     <div class="dpb-title">
       <img id="dpb-app-logo" src="img/logo.png" alt="Sonora" />
-      <span>Sonora APK v1.9.59</span>
+      <span>Sonora APK v1.9.60</span>
     </div>
     <div class="dpb-desc">
-      Сборка <strong>Sonora-v1.9.59.apk</strong> (<strong>#80</strong>): универсальный экспорт и импорт данных, статистики, плейлистов, обложек и треков между Sonora и SonoraRust!
+      Сборка <strong>Sonora-v1.9.60.apk</strong> (<strong>#81</strong>): Звуковая капсула «Итоги месяца и года» с авто-цветом, верхней плашкой и открытками PNG!
     </div>
-    <a href="/Sonora-v1.9.59.apk" download="Sonora-v1.9.59.apk" class="dpb-download-btn">
-      ⬇ Скачать Sonora-v1.9.59.apk
+    <a href="/Sonora-v1.9.60.apk" download="Sonora-v1.9.60.apk" class="dpb-download-btn">
+      ⬇ Скачать Sonora-v1.9.60.apk
     </a>
     <div class="dpb-keys">
       <div><kbd>Space</kbd> — Старт / Пауза</div>
@@ -567,11 +571,12 @@
     </div>
   </aside>
 
-  <script src="js/changelog.js?v=249"></script>
-  <script src="js/themes.js?v=249"></script>
-  <script src="js/audio.js?v=249"></script>
-  <script src="js/i18n.js?v=249"></script>
-  <script src="js/backup.js?v=249"></script>
-  <script src="js/app.js?v=249"></script>
+  <script src="js/changelog.js?v=250"></script>
+  <script src="js/themes.js?v=250"></script>
+  <script src="js/audio.js?v=250"></script>
+  <script src="js/i18n.js?v=250"></script>
+  <script src="js/backup.js?v=250"></script>
+  <script src="js/recap.js?v=250"></script>
+  <script src="js/app.js?v=250"></script>
 </body>
 </html>
