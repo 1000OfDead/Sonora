@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Sonora Rust — Гибридный Офлайн Плеер</title>
   <link id="app-favicon" rel="icon" type="image/png" href="img/logo.png" />
-  <link rel="stylesheet" href="css/styles.css?v=306" />
+  <link rel="stylesheet" href="css/styles.css?v=307" />
 </head>
 <body>
   <!-- Матрицы цветокоррекции (Дальтонизация LMS) для обложек и фоновых картинок -->
@@ -24,6 +24,7 @@
   </svg>
   <div id="app-shell">
     <div id="theme-wallpaper-layer" aria-hidden="true"></div>
+    <div id="recap-top-banner-slot" class="recap-top-banner-slot" style="display:none;"></div>
     <main id="tabs-viewport">
       <!-- ==================== РАЗДЕЛЫ МЕДИАТЕКИ (ТРЕКИ / ПАПКИ / ИСПОЛНИТЕЛИ) ==================== -->
       <section id="tab-library" class="tab-panel active">
@@ -536,6 +537,9 @@
       </button>
     </nav>
 
+    <!-- Полноэкранная Звуковая капсула Sonora: Итоги месяца и года -->
+    <div id="recap-fullscreen-overlay" class="recap-fullscreen-overlay"></div>
+
     <!-- Центрированное модальное окно (смена и обрезка обложки с ✓ галочкой, меню трека, очереди, эквалайзер) -->
     <div id="center-modal-overlay" class="center-modal-overlay">
       <div id="center-modal-card" class="center-modal-card"></div>
@@ -552,13 +556,13 @@
   <aside class="desktop-preview-badge">
     <div class="dpb-title">
       <img id="dpb-app-logo" src="img/logo.png" alt="Sonora Rust" />
-      <span>🦀 Sonora Rust v2.0.6-rs</span>
+      <span>🦀 Sonora Rust v2.0.7-rs</span>
     </div>
     <div class="dpb-desc">
-      Сборка <strong>SonoraRust-v2.0.6-rs.apk</strong>: прямая докачка OTA-обновлений как в стандартной Sonora + 10-полосный Rust DSP и перенос медиатеки!
+      Сборка <strong>SonoraRust-v2.0.7-rs.apk</strong>: Звуковая капсула «Итоги месяца и года» с авто-цветом и открытками PNG + 10-полосный Rust DSP!
     </div>
-    <a href="/SonoraRust-v2.0.6-rs.apk" download="SonoraRust-v2.0.6-rs.apk" class="dpb-download-btn">
-      ⬇ Скачать SonoraRust-v2.0.6-rs.apk
+    <a href="/SonoraRust-v2.0.7-rs.apk" download="SonoraRust-v2.0.7-rs.apk" class="dpb-download-btn">
+      ⬇ Скачать SonoraRust-v2.0.7-rs.apk
     </a>
     <div class="dpb-keys">
       <div><kbd>Space</kbd> — Старт / Пауза</div>
@@ -567,11 +571,12 @@
     </div>
   </aside>
 
-  <script src="js/changelog.js?v=306"></script>
-  <script src="js/themes.js?v=306"></script>
-  <script src="js/audio.js?v=306"></script>
-  <script src="js/i18n.js?v=306"></script>
-  <script src="js/backup.js?v=306"></script>
-  <script src="js/app.js?v=306"></script>
+  <script src="js/changelog.js?v=307"></script>
+  <script src="js/themes.js?v=307"></script>
+  <script src="js/audio.js?v=307"></script>
+  <script src="js/i18n.js?v=307"></script>
+  <script src="js/backup.js?v=307"></script>
+  <script src="js/recap.js?v=307"></script>
+  <script src="js/app.js?v=307"></script>
 </body>
 </html>
